@@ -41,6 +41,7 @@ struct ActionEvent {
 
 struct DspControlParams {
     bool autopilotEnabled = true;
+    bool fxEqEnabled = true;
     bool vocalMute = false;
     bool vocalDoublerEnabled = true;
     float inputTrimDb = 0.0f;

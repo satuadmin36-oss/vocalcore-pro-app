@@ -24,6 +24,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,10 +44,12 @@ import com.vocalcore.console.ui.components.BroadcastMetersPanel
 import com.vocalcore.console.ui.components.FaderDbScaleRail
 import com.vocalcore.console.ui.components.HardwareChassisPanel
 import com.vocalcore.console.ui.components.HardwarePushButton
+import com.vocalcore.console.ui.components.HardwareRockerSwitch
 import com.vocalcore.console.ui.components.HardwareVerticalFader
 import com.vocalcore.console.ui.components.ManualOverrideDialog
 import com.vocalcore.console.ui.components.OwnerNameplateBadge
 import com.vocalcore.console.ui.components.OwnerPhotoEqualizerBadge
+import com.vocalcore.console.ui.components.OwnerRenameDialog
 import com.vocalcore.console.ui.components.RecordingsListDialog
 import com.vocalcore.console.ui.components.RotaryDspKnob
 import com.vocalcore.console.ui.components.SoundboardPanel
@@ -56,10 +61,15 @@ import kotlin.math.abs
 fun ConsoleScreen(
     viewModel: ConsoleViewModel,
     onRequestImportPadAudio: (Int) -> Unit,
-    onPickOwnerPhoto: () -> Unit
+    onPickOwnerPhoto: () -> Unit,
+    onPickConsoleWallpaper: () -> Unit
 ) {
     val context = LocalContext.current
+    val ownerName by viewModel.ownerName.collectAsState()
     val ownerAvatar by viewModel.ownerAvatarBitmap.collectAsState()
+    val consoleWallpaper by viewModel.consoleWallpaperBitmap.collectAsState()
+    val enginePowerOn by viewModel.enginePowerOn.collectAsState()
+    val fxEqEnabled by viewModel.fxEqEnabled.collectAsState()
     val telemetry by viewModel.telemetry.collectAsState()
     val actionFeed by viewModel.actionFeed.collectAsState()
     val scene by viewModel.sceneParams.collectAsState()
@@ -75,6 +85,7 @@ fun ConsoleScreen(
     val manualOpen by viewModel.manualDrawerOpen.collectAsState()
     val recordingsOpen by viewModel.recordingsDialogOpen.collectAsState()
     val nativeStatus by viewModel.nativeStatusMessage.collectAsState()
+    var renameDialogOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -98,10 +109,10 @@ fun ConsoleScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left: Live EQ Owner Photo + Brand + Brushed Gold Owner Badge + Compact USB OTG Pill
+                // Left: Live EQ Owner Photo + Brand + Editable Gold Owner Badge + Compact USB OTG Pill
                 Row(
-                    modifier = Modifier.weight(0.41f, fill = false),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(0.39f, fill = false),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OwnerPhotoEqualizerBadge(
@@ -113,17 +124,20 @@ fun ConsoleScreen(
                     Text(
                         text = "VOCALCORE",
                         color = ConsoleColors.TextPrimary,
-                        fontSize = 10.5.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.Black,
-                        letterSpacing = 0.7.sp,
+                        letterSpacing = 0.5.sp,
                         maxLines = 1,
                         softWrap = false
                     )
-                    OwnerNameplateBadge(ownerName = "IIS NDU")
+                    OwnerNameplateBadge(
+                        ownerName = ownerName,
+                        onClick = { renameDialogOpen = true }
+                    )
 
                     Row(
                         modifier = Modifier
-                            .widthIn(max = 98.dp)
+                            .widthIn(max = 82.dp)
                             .background(
                                 if (usbRoute.usbConnected) Color(0xFF0A2A22) else Color(0xFF281E0E),
                                 RoundedCornerShape(4.dp)
@@ -134,20 +148,20 @@ fun ConsoleScreen(
                                 RoundedCornerShape(4.dp)
                             )
                             .clickable { viewModel.reconnectUsb() }
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Usb,
                             contentDescription = "USB OTG",
                             tint = if (usbRoute.usbConnected) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
-                            modifier = Modifier.size(11.dp)
+                            modifier = Modifier.size(10.dp)
                         )
                         Text(
                             text = if (usbRoute.usbConnected) usbRoute.deviceName else "USB OTG",
                             color = if (usbRoute.usbConnected) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
-                            fontSize = 8.5.sp,
+                            fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                             maxLines = 1,
@@ -162,8 +176,8 @@ fun ConsoleScreen(
                     modifier = Modifier
                         .background(ConsoleColors.OledGlassBg, RoundedCornerShape(4.dp))
                         .border(1.dp, ConsoleColors.BezelBorder, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TelemetryMetric("LAT", String.format("%.1fms", telemetry.roundTripLatencyMs), ConsoleColors.CyanBright)
@@ -177,18 +191,33 @@ fun ConsoleScreen(
                     )
                 }
 
-                // Right: Backlit Autopilot, Tweak & Lock Keys
+                // Right: Hardware POWER & FX/EQ Rocker Switches + Autopilot, Tweak & Lock Keys
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    HardwareRockerSwitch(
+                        label = "PWR",
+                        isOn = enginePowerOn,
+                        onLedColor = ConsoleColors.EmeraldOptimal,
+                        offLedColor = ConsoleColors.CrimsonClip,
+                        onToggle = { viewModel.toggleEnginePower() }
+                    )
+                    HardwareRockerSwitch(
+                        label = "FX/EQ",
+                        isOn = fxEqEnabled,
+                        onLedColor = ConsoleColors.CyanBright,
+                        offLedColor = ConsoleColors.AmberWarn,
+                        enabled = !controlsLocked,
+                        onToggle = { viewModel.toggleFxEq() }
+                    )
                     HardwarePushButton(
-                        label = if (scene.autopilotEnabled) "AUTOPILOT" else "MANUAL",
+                        label = if (scene.autopilotEnabled) "AUTO" else "MANUAL",
                         active = scene.autopilotEnabled,
                         ledColor = if (scene.autopilotEnabled) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
                         enabled = !controlsLocked,
                         onClick = { viewModel.toggleAutopilot() },
-                        height = 25.dp
+                        height = 26.dp
                     )
                     HardwarePushButton(
                         label = "TWEAK",
@@ -196,14 +225,14 @@ fun ConsoleScreen(
                         ledColor = ConsoleColors.CyanBright,
                         enabled = !controlsLocked,
                         onClick = { viewModel.setManualDrawerOpen(true) },
-                        height = 25.dp
+                        height = 26.dp
                     )
                     HardwarePushButton(
-                        label = if (controlsLocked) "LOCKED" else "LOCK",
+                        label = if (controlsLocked) "LOCKD" else "LOCK",
                         active = controlsLocked,
                         ledColor = ConsoleColors.CrimsonClip,
                         onClick = { viewModel.toggleControlsLocked() },
-                        height = 25.dp
+                        height = 26.dp
                     )
                 }
             }
@@ -260,6 +289,11 @@ fun ConsoleScreen(
                 SpectrumAnalyzerCanvas(
                     telemetry = telemetry,
                     actionFeed = actionFeed,
+                    wallpaperBitmap = consoleWallpaper,
+                    fxEqEnabled = fxEqEnabled,
+                    enginePowerOn = enginePowerOn,
+                    onPickWallpaper = onPickConsoleWallpaper,
+                    onRemoveWallpaper = { viewModel.removeConsoleWallpaper() },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -702,8 +736,17 @@ fun ConsoleScreen(
     if (manualOpen) {
         ManualOverrideDialog(
             scene = scene,
+            ownerName = ownerName,
             onUpdate = { viewModel.updateManualParams(it) },
             onDismiss = { viewModel.setManualDrawerOpen(false) }
+        )
+    }
+
+    if (renameDialogOpen) {
+        OwnerRenameDialog(
+            currentName = ownerName,
+            onSave = { viewModel.updateOwnerName(it) },
+            onDismiss = { renameDialogOpen = false }
         )
     }
 

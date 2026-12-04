@@ -11,6 +11,7 @@ import {
   LockOpen,
   Mic,
   MicOff,
+  Pencil,
   Play,
   Radio,
   Repeat,
@@ -205,9 +206,27 @@ export default function App() {
   const [selectedFile, setSelectedFile] = useState<ProjectSourceFile>(ANDROID_PROJECT_FILES[0]);
   const [fileFilter, setFileFilter] = useState<'ALL' | ProjectSourceFile['group']>('ALL');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [enginePowerOn, setEnginePowerOn] = useState(true);
+  const [fxEqEnabled, setFxEqEnabled] = useState(true);
+  const [ownerName, setOwnerName] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('vocalcore_owner_name') || 'Iis Ndu';
+    } catch {
+      return 'Iis Ndu';
+    }
+  });
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameDraft, setRenameDraft] = useState(ownerName);
   const [ownerAvatarUrl, setOwnerAvatarUrl] = useState<string | null>(() => {
     try {
       return window.localStorage.getItem('vocalcore_iisndu_avatar');
+    } catch {
+      return null;
+    }
+  });
+  const [consoleWallpaperUrl, setConsoleWallpaperUrl] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('vocalcore_console_wallpaper');
     } catch {
       return null;
     }
@@ -218,6 +237,7 @@ export default function App() {
   const ownerEqCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const ownerPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
   const importTargetPadRef = useRef<number>(-1);
   const tapTimesRef = useRef<number[]>([]);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
@@ -244,6 +264,8 @@ export default function App() {
       if (engine) {
         const effectiveMute = vocalMute || playingRecId !== null;
         const snap = engine.sampleTelemetry({
+          enginePowerOn,
+          fxEqEnabled,
           autopilot,
           vocalMute: effectiveMute,
           eqDb,
@@ -254,14 +276,14 @@ export default function App() {
         });
         setTelemetry(snap);
         setPlayingMask(engine.getPlayingMask());
-        drawSpectrum(canvasRef.current, snap);
+        drawSpectrum(canvasRef.current, snap, Boolean(consoleWallpaperUrl), fxEqEnabled);
         drawOwnerEqualizer(ownerEqCanvasRef.current, snap);
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [autopilot, vocalMute, playingRecId, eqDb, hpfHz, reverbMix, delayMix, simMode]);
+  }, [enginePowerOn, fxEqEnabled, consoleWallpaperUrl, autopilot, vocalMute, playingRecId, eqDb, hpfHz, reverbMix, delayMix, simMode]);
 
   const pushAction = (msg: string) => {
     setActionFeed((prev) => [msg, ...prev].slice(0, 8));
@@ -397,11 +419,67 @@ export default function App() {
           // Ignore storage quota errors
         }
         setOwnerAvatarUrl(dataUrl);
-        pushAction('Owner Photo Updated · IIS NDU');
+        pushAction(`Owner Photo Updated · ${ownerName}`);
       };
       img.src = String(reader.result);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleWallpaperChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const natW = img.naturalWidth || img.width;
+        const natH = img.naturalHeight || img.height;
+        const maxDim = Math.max(natW, natH);
+        const scale = maxDim > 1280 ? 1280 / maxDim : 1;
+        const w = Math.max(1, Math.round(natW * scale));
+        const h = Math.max(1, Math.round(natH * scale));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = c.toDataURL('image/jpeg', 0.88);
+        try {
+          window.localStorage.setItem('vocalcore_console_wallpaper', dataUrl);
+        } catch {
+          // Ignore storage quota errors
+        }
+        setConsoleWallpaperUrl(dataUrl);
+        pushAction('Analyzer Wallpaper Updated');
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveWallpaper = () => {
+    try {
+      window.localStorage.removeItem('vocalcore_console_wallpaper');
+    } catch {
+      // Ignore
+    }
+    setConsoleWallpaperUrl(null);
+    pushAction('Analyzer Wallpaper Cleared');
+  };
+
+  const handleSaveOwnerName = (nextRaw: string) => {
+    const clean = nextRaw.trim().slice(0, 24) || 'Iis Ndu';
+    setOwnerName(clean);
+    try {
+      window.localStorage.setItem('vocalcore_owner_name', clean);
+    } catch {
+      // Ignore
+    }
+    setRenameOpen(false);
+    pushAction(`Console Owner: ${clean}`);
   };
 
   const handleToggleRecording = () => {
@@ -520,6 +598,13 @@ export default function App() {
         className="hidden"
         onChange={handleOwnerPhotoChosen}
       />
+      <input
+        ref={wallpaperInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleWallpaperChosen}
+      />
 
       {/* Top Workspace Bar */}
       <header className="h-14 border-b border-[#1E2634] bg-[#0B0E15] px-5 flex items-center justify-between gap-8 shrink-0">
@@ -568,14 +653,14 @@ export default function App() {
 
       {activeTab === 'console' ? (
         <main className="flex-1 p-3 max-w-[1440px] w-full mx-auto flex flex-col gap-2.5">
-          {/* 1. Brushed-Gunmetal Hardware Header Chassis + Gold Engraved IIS NDU Nameplate */}
+          {/* 1. Brushed-Gunmetal Hardware Header Chassis + Editable Gold Studio Nameplate + PWR & FX/EQ Switches */}
           <section className="hardware-chassis rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 relative">
             <RackScrews />
             <div className="flex items-center gap-2.5 pl-2">
               <button
                 type="button"
                 onClick={() => ownerPhotoInputRef.current?.click()}
-                title="Tap to change Iis Ndu owner photo"
+                title={`Tap to change ${ownerName} owner photo`}
                 className="relative w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer group focus:outline-none"
               >
                 <canvas
@@ -588,7 +673,7 @@ export default function App() {
                   {ownerAvatarUrl ? (
                     <img
                       src={ownerAvatarUrl}
-                      alt="Iis Ndu Owner"
+                      alt={`${ownerName} Owner`}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -600,14 +685,22 @@ export default function App() {
               <span className="text-xs font-black tracking-widest text-slate-100 whitespace-nowrap">
                 VOCALCORE
               </span>
-              {/* Brushed-Gold Engraved Studio Nameplate */}
-              <div className="gold-nameplate px-2.5 py-0.5 rounded border border-amber-200/60 flex items-center gap-1.5 shrink-0">
+              {/* Tappable Brushed-Gold Engraved Studio Nameplate */}
+              <button
+                type="button"
+                onClick={() => {
+                  setRenameDraft(ownerName);
+                  setRenameOpen(true);
+                }}
+                title="Tap to customize owner / studio name"
+                className="gold-nameplate px-2.5 py-0.5 rounded border border-amber-200/60 flex items-center gap-1.5 shrink-0 hover:brightness-110 cursor-pointer"
+              >
                 <span className="w-1 h-1 rounded-full bg-[#2b1f06]/70" />
-                <span className="text-[10px] font-black tracking-[0.14em] text-[#1c1404] whitespace-nowrap">
-                  IIS NDU
+                <span className="text-[10px] font-black tracking-[0.14em] text-[#1c1404] whitespace-nowrap uppercase">
+                  {ownerName}
                 </span>
-                <span className="w-1 h-1 rounded-full bg-[#2b1f06]/70" />
-              </div>
+                <Pencil className="w-2.5 h-2.5 text-[#2b1f06]/80" />
+              </button>
 
               <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-[11px] font-mono font-semibold whitespace-nowrap">
                 <Usb className="w-3 h-3" />
@@ -623,7 +716,7 @@ export default function App() {
               <span className="text-slate-400">TMP <strong className="text-slate-200">33°C</strong></span>
             </div>
 
-            <div className="flex items-center gap-1.5 pr-2">
+            <div className="flex items-center gap-1.5 pr-2 flex-wrap">
               <div className="flex items-center bg-[#06080C] border border-[#222B3B] rounded p-0.5 text-[10px] font-mono">
                 <button
                   onClick={() => { setSimMode('singing'); pushAction('Singing Detected (88%): Studio Reverb Engaged'); }}
@@ -644,6 +737,30 @@ export default function App() {
                   Feedback
                 </button>
               </div>
+
+              <HardwareRockerSwitch
+                label="PWR"
+                isOn={enginePowerOn}
+                onColor="#10B981"
+                offColor="#EF4444"
+                onToggle={() => {
+                  const next = !enginePowerOn;
+                  setEnginePowerOn(next);
+                  pushAction(next ? 'DSP ENGINE POWER ON · 48kHz Live' : 'DSP ENGINE STANDBY · Safe to Unplug USB OTG');
+                }}
+              />
+              <HardwareRockerSwitch
+                label="FX/EQ"
+                isOn={fxEqEnabled}
+                onColor="#22D3EE"
+                offColor="#F59E0B"
+                disabled={controlsLocked}
+                onToggle={() => {
+                  const next = !fxEqEnabled;
+                  setFxEqEnabled(next);
+                  pushAction(next ? 'FX / EQ ENGAGED (EQ + Reverb + Delay + Doubler)' : 'FX / EQ BYPASSED (Dry Direct Signal)');
+                }}
+              />
 
               <HardwareButton
                 label={autopilot ? 'AUTOPILOT' : 'MANUAL'}
@@ -674,7 +791,7 @@ export default function App() {
 
           {/* 2. Main 4-Bay Physical Console Desk */}
           <section className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-2.5 min-h-[510px]">
-            {/* BAY 1 (5 cols): Recessed OLED Dual FFT + 7 Rotary Knobs + Scene Morph */}
+            {/* BAY 1 (5 cols): Recessed OLED Dual FFT + Wallpaper + 7 Rotary Knobs + Scene Morph */}
             <div className="lg:col-span-5 flex flex-col gap-2">
               <div className="flex-1 oled-bezel rounded-lg p-2.5 flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
@@ -682,20 +799,65 @@ export default function App() {
                     <span className="font-bold text-slate-100">OLED FFT</span>
                     <span className="text-slate-400">RAW</span>
                     <span className="text-cyan-300">DSP</span>
-                    <span className="text-amber-400">6-EQ</span>
+                    <span className={fxEqEnabled ? 'text-amber-400' : 'text-slate-500'}>
+                      {fxEqEnabled ? '6-EQ' : 'BYP'}
+                    </span>
                   </div>
-                  <span className={telemetry.singingConfidence >= 0.5 ? 'text-cyan-300 font-bold' : 'text-emerald-300 font-bold'}>
-                    {telemetry.singingConfidence >= 0.5
-                      ? `SING · REV ${Math.round(telemetry.activeReverbMix * 100)}%`
-                      : 'HOST SPEECH · AUTO-DRY'}
+                  <span className={
+                    !enginePowerOn
+                      ? 'text-rose-400 font-bold'
+                      : !fxEqEnabled
+                        ? 'text-amber-300 font-bold'
+                        : telemetry.singingConfidence >= 0.5
+                          ? 'text-cyan-300 font-bold'
+                          : 'text-emerald-300 font-bold'
+                  }>
+                    {!enginePowerOn
+                      ? 'STANDBY · ENGINE OFF'
+                      : !fxEqEnabled
+                        ? 'FX/EQ BYPASSED · DRY'
+                        : telemetry.singingConfidence >= 0.5
+                          ? `SING · REV ${Math.round(telemetry.activeReverbMix * 100)}%`
+                          : 'HOST SPEECH · AUTO-DRY'}
                   </span>
                 </div>
 
-                <div className="flex-1 bg-[#030508] border border-[#172131] rounded relative min-h-[210px]">
-                  <canvas ref={canvasRef} width={720} height={260} className="w-full h-full block rounded" />
-                  <div className="absolute top-1.5 left-2 right-2 flex justify-between text-[10px] font-mono text-slate-400 pointer-events-none">
+                <div className="flex-1 bg-[#030508] border border-[#172131] rounded relative min-h-[210px] overflow-hidden">
+                  {consoleWallpaperUrl && (
+                    <>
+                      <img
+                        src={consoleWallpaperUrl}
+                        alt="Console Studio Wallpaper"
+                        className="absolute inset-0 w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-b from-[#030508]/55 via-[#050912]/45 to-[#030508]/60 pointer-events-none" />
+                    </>
+                  )}
+                  <canvas ref={canvasRef} width={720} height={260} className="relative z-10 w-full h-full block rounded" />
+                  <div className="absolute top-1.5 left-2 right-2 z-20 flex justify-between text-[10px] font-mono text-slate-300 pointer-events-none">
                     <span>GATE {telemetry.gateThresholdDb}dB · HPF {Math.round(dispHpf)}Hz</span>
                     <span className="text-emerald-400">NOTCH {telemetry.notchFreqs.length}</span>
+                  </div>
+                  <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1.5">
+                    {consoleWallpaperUrl && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveWallpaper}
+                        title="Remove analyzer wallpaper"
+                        className="p-1.5 rounded-full bg-[#1F1016]/80 border border-rose-400/60 text-rose-300 hover:bg-rose-950 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => wallpaperInputRef.current?.click()}
+                      title="Set or change large analyzer box wallpaper"
+                      className="px-2 py-1 rounded-full bg-[#0A0F18]/80 border border-cyan-400/50 text-slate-100 hover:border-cyan-300 flex items-center gap-1 text-[10px] font-mono font-bold cursor-pointer"
+                    >
+                      <Camera className="w-3 h-3 text-cyan-300" />
+                      <span>{consoleWallpaperUrl ? 'WALLPAPER' : 'PHOTO'}</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1149,7 +1311,7 @@ export default function App() {
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="hardware-chassis rounded-xl max-w-2xl w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-100">Manual DSP Override Drawer · Iis Ndu</h2>
+              <h2 className="text-sm font-bold text-slate-100">Manual DSP Override Drawer · {ownerName}</h2>
               <button onClick={() => setManualOpen(false)} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
               </button>
@@ -1333,7 +1495,109 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Owner Name Customization Dialog */}
+      {renameOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="hardware-chassis rounded-xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold font-mono text-amber-300">
+                CUSTOMIZE OWNER / STUDIO NAME
+              </h2>
+              <button onClick={() => setRenameOpen(false)} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-400">
+              Updates the brushed-gold console nameplate and saves across sessions.
+            </p>
+            <input
+              type="text"
+              maxLength={24}
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSaveOwnerName(renameDraft);
+              }}
+              placeholder="Iis Ndu"
+              className="w-full px-3 py-2 rounded bg-[#07090D] border border-amber-300/50 text-sm text-slate-100 focus:outline-none focus:border-cyan-400"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => handleSaveOwnerName('Iis Ndu')}
+                className="px-3 py-1.5 rounded text-xs text-slate-300 hover:text-white"
+              >
+                Reset (Iis Ndu)
+              </button>
+              <button
+                type="button"
+                onClick={() => setRenameOpen(false)}
+                className="px-3 py-1.5 rounded text-xs text-slate-400 hover:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveOwnerName(renameDraft)}
+                className="px-4 py-1.5 rounded bg-amber-400 text-slate-950 text-xs font-extrabold"
+              >
+                Save Name
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+function HardwareRockerSwitch({
+  label,
+  isOn,
+  onColor,
+  offColor,
+  disabled = false,
+  onToggle,
+}: {
+  label: string;
+  isOn: boolean;
+  onColor: string;
+  offColor: string;
+  disabled?: boolean;
+  onToggle: () => void;
+}) {
+  const activeColor = isOn ? onColor : offColor;
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onToggle}
+      style={{ borderColor: `${activeColor}99` }}
+      className="px-2 py-1 rounded border bg-[#080B10] flex items-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+    >
+      <span
+        style={{ backgroundColor: activeColor, boxShadow: `0 0 6px ${activeColor}` }}
+        className="w-2 h-2 rounded-full shrink-0"
+      />
+      <div className="flex flex-col items-start leading-none">
+        <span className="text-[8px] font-mono font-bold text-slate-400">{label}</span>
+        <span style={{ color: activeColor }} className="text-[10px] font-mono font-black">
+          {isOn ? 'ON' : 'OFF'}
+        </span>
+      </div>
+      <div className="w-6 h-4 rounded bg-[#05070A] border border-[#2B3548] p-0.5 flex items-center">
+        <div
+          style={{
+            marginLeft: isOn ? 'auto' : '0',
+            borderColor: isOn ? `${activeColor}99` : '#475569',
+          }}
+          className={`w-2.5 h-full rounded-[2px] border ${
+            isOn ? 'bg-gradient-to-b from-[#6B7B93] to-[#394456]' : 'bg-gradient-to-b from-[#475264] to-[#222834]'
+          }`}
+        />
+      </div>
+    </button>
   );
 }
 
@@ -1651,7 +1915,12 @@ function createSynthesizedWavUrl(durationSec: number): string {
   return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
 }
 
-function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) {
+function drawSpectrum(
+  canvas: HTMLCanvasElement | null,
+  snap: ConsoleTelemetry,
+  hasWallpaper = false,
+  fxEqEnabled = true
+) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -1663,7 +1932,7 @@ function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) 
   const maxDb = 6;
   const dbToY = (db: number) => h * (1 - Math.max(0, Math.min(1, (db - minDb) / (maxDb - minDb))));
 
-  ctx.strokeStyle = '#151E2E';
+  ctx.strokeStyle = hasWallpaper ? 'rgba(59, 78, 110, 0.35)' : '#151E2E';
   ctx.lineWidth = 1;
   [-72, -48, -24, 0].forEach((db) => {
     const y = dbToY(db);
@@ -1676,9 +1945,29 @@ function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) 
   const n = snap.rawBands.length;
   const stepX = w / (n - 1);
 
+  // Vertical glowing equalizer bars behind the FFT trace
+  const barCount = 32;
+  const slotW = w / barCount;
+  const barW = Math.max(2, slotW * 0.6);
+  for (let b = 0; b < barCount; b++) {
+    const bandIdx = Math.min(n - 1, Math.floor((b * n) / barCount));
+    const db = snap.procBands[bandIdx];
+    const norm = Math.max(0.02, Math.min(1, (db - minDb) / (maxDb - minDb)));
+    const barH = Math.max(3, h * norm * 0.9);
+    const bx = b * slotW + (slotW - barW) * 0.5;
+    const by = Math.max(0, h - barH);
+    ctx.fillStyle =
+      norm > 0.78
+        ? `rgba(246, 217, 131, ${hasWallpaper ? 0.38 : 0.24})`
+        : b % 3 === 0
+          ? `rgba(34, 211, 238, ${hasWallpaper ? 0.38 : 0.24})`
+          : `rgba(16, 185, 129, ${hasWallpaper ? 0.34 : 0.2})`;
+    ctx.fillRect(bx, by, barW, barH);
+  }
+
   ctx.save();
   ctx.setLineDash([5, 4]);
-  ctx.strokeStyle = '#64748B';
+  ctx.strokeStyle = hasWallpaper ? '#94A3B8' : '#64748B';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   for (let i = 0; i < n; i++) {
@@ -1691,7 +1980,7 @@ function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) 
   ctx.restore();
 
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, 'rgba(34, 211, 238, 0.28)');
+  grad.addColorStop(0, 'rgba(34, 211, 238, 0.24)');
   grad.addColorStop(1, 'rgba(6, 182, 212, 0.02)');
 
   ctx.beginPath();
@@ -1716,12 +2005,13 @@ function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) 
   ctx.stroke();
 
   const eqZero = h * 0.42;
-  ctx.strokeStyle = '#F59E0B';
+  ctx.strokeStyle = fxEqEnabled ? '#F59E0B' : 'rgba(148, 163, 184, 0.45)';
   ctx.lineWidth = 2;
   ctx.beginPath();
   for (let i = 0; i < n; i++) {
     const x = i * stepX;
-    const y = Math.max(6, Math.min(h - 6, eqZero - snap.eqCurve[i] * (h * 0.016)));
+    const val = fxEqEnabled ? snap.eqCurve[i] : 0;
+    const y = Math.max(6, Math.min(h - 6, eqZero - val * (h * 0.016)));
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }

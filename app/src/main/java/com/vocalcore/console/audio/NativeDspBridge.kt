@@ -89,6 +89,7 @@ object NativeDspBridge {
 
     external fun nativeUpdateControls(
         autopilotEnabled: Boolean,
+        fxEqEnabled: Boolean,
         vocalMute: Boolean,
         vocalDoublerEnabled: Boolean,
         inputTrimDb: Float,
@@ -159,6 +160,7 @@ object NativeDspBridge {
 
     fun safeUpdateControls(
         autopilotEnabled: Boolean,
+        fxEqEnabled: Boolean,
         vocalMute: Boolean,
         vocalDoublerEnabled: Boolean,
         inputTrimDb: Float,
@@ -177,6 +179,7 @@ object NativeDspBridge {
         try {
             nativeUpdateControls(
                 autopilotEnabled,
+                fxEqEnabled,
                 vocalMute,
                 vocalDoublerEnabled,
                 inputTrimDb,

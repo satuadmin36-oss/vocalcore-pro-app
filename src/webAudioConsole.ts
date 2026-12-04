@@ -241,6 +241,8 @@ export class WebConsoleAudioEngine {
   }
 
   sampleTelemetry(params: {
+    enginePowerOn: boolean;
+    fxEqEnabled: boolean;
     autopilot: boolean;
     vocalMute: boolean;
     eqDb: number[];
@@ -249,6 +251,29 @@ export class WebConsoleAudioEngine {
     delayMix: number;
     simMode: 'singing' | 'speech' | 'feedback';
   }): ConsoleTelemetry {
+    if (!params.enginePowerOn) {
+      return {
+        inputPeakDbfs: -96,
+        outputPeakDbfs: -96,
+        compGrDb: 0,
+        deEsserGrDb: 0,
+        shortLufs: -70,
+        integratedLufs: -70,
+        agcGainDb: 0,
+        gateThresholdDb: -52,
+        hpfHz: params.hpfHz,
+        gateOpen: false,
+        singingConfidence: 0,
+        activeReverbMix: 0,
+        activeDelayMix: 0,
+        healthStatus: 'CRYSTAL CLEAR - OPTIMAL',
+        rawBands: new Array(64).fill(-84),
+        procBands: new Array(64).fill(-84),
+        eqCurve: new Array(64).fill(0),
+        notchFreqs: [],
+      };
+    }
+
     this.simPhase += 0.065;
     const rawBands = new Array<number>(64);
     const procBands = new Array<number>(64);
@@ -270,11 +295,13 @@ export class WebConsoleAudioEngine {
 
     for (let i = 0; i < 64; i++) {
       const freq = 20 * Math.pow(1000, i / 63);
-      // Compute smooth EQ curve
+      // Compute smooth EQ curve (flat when FX/EQ bypassed)
       let eqVal = freq < params.hpfHz ? -12 * Math.log2(params.hpfHz / freq) : 0;
-      for (let b = 0; b < 6; b++) {
-        const oct = Math.log2(freq / eqCenters[b]);
-        eqVal += autoEqDb[b] * Math.exp(-(oct * oct) / 0.45);
+      if (params.fxEqEnabled) {
+        for (let b = 0; b < 6; b++) {
+          const oct = Math.log2(freq / eqCenters[b]);
+          eqVal += autoEqDb[b] * Math.exp(-(oct * oct) / 0.45);
+        }
       }
       if (params.simMode === 'feedback' && Math.abs(freq - 1840) < 180) {
         eqVal -= 12 * Math.exp(-Math.pow((freq - 1840) / 70, 2));
@@ -304,9 +331,11 @@ export class WebConsoleAudioEngine {
     }
 
     const singingConf = params.simMode === 'singing' ? 0.88 : params.simMode === 'speech' ? 0.16 : 0.74;
-    const revMix = params.autopilot
-      ? (singingConf > 0.5 ? 0.28 : 0.025)
-      : params.reverbMix;
+    const revMix = !params.fxEqEnabled
+      ? 0
+      : params.autopilot
+        ? (singingConf > 0.5 ? 0.28 : 0.025)
+        : params.reverbMix;
 
     return {
       inputPeakDbfs: maxInDb,
@@ -321,7 +350,11 @@ export class WebConsoleAudioEngine {
       gateOpen: !params.vocalMute,
       singingConfidence: singingConf,
       activeReverbMix: revMix,
-      activeDelayMix: params.autopilot ? (singingConf > 0.5 ? 0.11 : 0.01) : params.delayMix,
+      activeDelayMix: !params.fxEqEnabled
+        ? 0
+        : params.autopilot
+          ? (singingConf > 0.5 ? 0.11 : 0.01)
+          : params.delayMix,
       healthStatus: params.simMode === 'feedback'
         ? 'FEEDBACK SUPPRESSED'
         : maxInDb > -1.5

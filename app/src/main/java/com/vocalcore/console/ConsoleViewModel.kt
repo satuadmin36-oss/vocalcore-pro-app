@@ -97,7 +97,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     val recorderState: StateFlow<RecorderUiState> = sessionRecorder.state
 
     private val usbRouter = UsbOtgAudioRouter(application, viewModelScope) { route ->
-        if (!hasMicPermission) return@UsbOtgAudioRouter
+        if (!hasMicPermission || !_enginePowerOn.value) return@UsbOtgAudioRouter
         val started = NativeDspBridge.safeStart(route.inputDeviceId, route.outputDeviceId)
         if (!started) {
             _nativeStatusMessage.value = NativeDspBridge.loadError
@@ -114,8 +114,22 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     val usbRouteState: StateFlow<UsbAudioRouteState> = usbRouter.routeState
 
     private val prefs = application.getSharedPreferences("vocalcore_owner_prefs", Context.MODE_PRIVATE)
+    private val _ownerName = MutableStateFlow(
+        prefs.getString("owner_name", "Iis Ndu")?.takeIf { it.isNotBlank() } ?: "Iis Ndu"
+    )
+    val ownerName: StateFlow<String> = _ownerName.asStateFlow()
+
     private val _ownerAvatarBitmap = MutableStateFlow<ImageBitmap?>(null)
     val ownerAvatarBitmap: StateFlow<ImageBitmap?> = _ownerAvatarBitmap.asStateFlow()
+
+    private val _consoleWallpaperBitmap = MutableStateFlow<ImageBitmap?>(null)
+    val consoleWallpaperBitmap: StateFlow<ImageBitmap?> = _consoleWallpaperBitmap.asStateFlow()
+
+    private val _enginePowerOn = MutableStateFlow(true)
+    val enginePowerOn: StateFlow<Boolean> = _enginePowerOn.asStateFlow()
+
+    private val _fxEqEnabled = MutableStateFlow(true)
+    val fxEqEnabled: StateFlow<Boolean> = _fxEqEnabled.asStateFlow()
 
     private var hasMicPermission = false
     private var playbackMutedMic = false
@@ -126,6 +140,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     init {
         batteryMonitor.start()
         loadSavedOwnerPhoto()
+        loadSavedWallpaper()
     }
 
     private fun loadSavedOwnerPhoto() {
@@ -218,10 +233,124 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                     .apply()
 
                 _ownerAvatarBitmap.value = finalBmp.asImageBitmap()
-                pushLocalTicker("Owner Photo Updated · IIS NDU", ActionCategory.SYSTEM)
+                pushLocalTicker("Owner Photo Updated · ${_ownerName.value}", ActionCategory.SYSTEM)
             }.onFailure {
                 pushLocalTicker("Photo import failed", ActionCategory.FEEDBACK)
             }
+        }
+    }
+
+    fun updateOwnerName(newName: String) {
+        val clean = newName.trim().take(24).ifBlank { "Iis Ndu" }
+        _ownerName.value = clean
+        prefs.edit().putString("owner_name", clean).apply()
+        pushLocalTicker("Console Owner: $clean", ActionCategory.SYSTEM)
+    }
+
+    private fun loadSavedWallpaper() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val ctx = getApplication<Application>()
+                val savedPath = prefs.getString("console_wallpaper_path", null)
+                val file = if (!savedPath.isNullOrBlank()) {
+                    File(savedPath)
+                } else {
+                    File(ctx.filesDir, "console_wallpaper.jpg")
+                }
+                if (file.exists() && file.length() > 0L) {
+                    val bmp = BitmapFactory.decodeFile(file.absolutePath)
+                    if (bmp != null) {
+                        _consoleWallpaperBitmap.value = bmp.asImageBitmap()
+                    }
+                }
+            }
+        }
+    }
+
+    fun saveConsoleWallpaper(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val ctx = getApplication<Application>()
+                val dest = File(ctx.filesDir, "console_wallpaper.jpg")
+
+                val tempFile = File(ctx.cacheDir, "console_wallpaper_tmp.img")
+                ctx.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        input.copyTo(output, 16384)
+                    }
+                } ?: return@runCatching
+
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(tempFile.absolutePath, boundsOpts)
+                val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight).coerceAtLeast(1)
+                var sampleSize = 1
+                while (maxDim / sampleSize > 1280) {
+                    sampleSize *= 2
+                }
+
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val rawBmp = BitmapFactory.decodeFile(tempFile.absolutePath, decodeOpts) ?: return@runCatching
+
+                val rotationDeg = runCatching {
+                    val exif = ExifInterface(tempFile.absolutePath)
+                    when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                }.getOrDefault(0f)
+
+                val oriented = if (rotationDeg != 0f) {
+                    val m = Matrix().apply { postRotate(rotationDeg) }
+                    Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, m, true).also {
+                        if (it != rawBmp) rawBmp.recycle()
+                    }
+                } else {
+                    rawBmp
+                }
+
+                val scale = if (maxOf(oriented.width, oriented.height) > 1280) {
+                    1280f / maxOf(oriented.width, oriented.height).toFloat()
+                } else 1f
+                val finalBmp = if (scale < 1f) {
+                    val w = (oriented.width * scale).toInt().coerceAtLeast(1)
+                    val h = (oriented.height * scale).toInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(oriented, w, h, true).also {
+                        if (it != oriented) oriented.recycle()
+                    }
+                } else {
+                    oriented
+                }
+
+                FileOutputStream(dest).use { out ->
+                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    out.flush()
+                }
+                tempFile.delete()
+
+                prefs.edit()
+                    .putString("console_wallpaper_path", dest.absolutePath)
+                    .putLong("console_wallpaper_updated_ms", System.currentTimeMillis())
+                    .apply()
+
+                _consoleWallpaperBitmap.value = finalBmp.asImageBitmap()
+                pushLocalTicker("Analyzer Wallpaper Updated", ActionCategory.SYSTEM)
+            }.onFailure {
+                pushLocalTicker("Wallpaper import failed", ActionCategory.FEEDBACK)
+            }
+        }
+    }
+
+    fun removeConsoleWallpaper() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val ctx = getApplication<Application>()
+                File(ctx.filesDir, "console_wallpaper.jpg").delete()
+                prefs.edit().remove("console_wallpaper_path").apply()
+            }
+            _consoleWallpaperBitmap.value = null
+            pushLocalTicker("Analyzer Wallpaper Cleared", ActionCategory.SYSTEM)
         }
     }
 
@@ -303,6 +432,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         val p = _sceneParams.value
         NativeDspBridge.safeUpdateControls(
             autopilotEnabled = p.autopilotEnabled,
+            fxEqEnabled = _fxEqEnabled.value,
             vocalMute = _vocalMute.value || playbackMutedMic,
             vocalDoublerEnabled = p.vocalDoublerEnabled,
             inputTrimDb = p.inputTrimDb,
@@ -325,6 +455,38 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleControlsLocked() {
         _controlsLocked.value = !_controlsLocked.value
+    }
+
+    fun toggleEnginePower() {
+        if (!hasMicPermission) return
+        val next = !_enginePowerOn.value
+        _enginePowerOn.value = next
+        usbRouter.setEnginePowered(next)
+        if (next) {
+            _nativeStatusMessage.value = null
+            usbRouter.forceReconnect()
+            pushLocalTicker("DSP ENGINE POWER ON · 48kHz Live", ActionCategory.SYSTEM)
+        } else {
+            if (_recorderStateSafeIsRecording()) {
+                sessionRecorder.stopRecording()
+            }
+            NativeDspBridge.safeStop()
+            _nativeStatusMessage.value = null
+            pushLocalTicker("DSP ENGINE STANDBY · Safe to Unplug USB OTG", ActionCategory.SYSTEM)
+        }
+    }
+
+    private fun _recorderStateSafeIsRecording(): Boolean = sessionRecorder.state.value.isRecording
+
+    fun toggleFxEq() {
+        if (_controlsLocked.value) return
+        val next = !_fxEqEnabled.value
+        _fxEqEnabled.value = next
+        syncControlsToNative()
+        pushLocalTicker(
+            if (next) "FX / EQ ENGAGED (EQ + Reverb + Delay + Doubler)" else "FX / EQ BYPASSED (Dry Direct Signal)",
+            ActionCategory.EQ
+        )
     }
 
     fun toggleAutopilot() {
@@ -545,7 +707,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun reconnectUsb() {
-        if (hasMicPermission) {
+        if (hasMicPermission && _enginePowerOn.value) {
             usbRouter.forceReconnect()
         }
     }

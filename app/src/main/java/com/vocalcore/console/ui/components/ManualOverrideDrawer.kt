@@ -22,11 +22,17 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,6 +48,7 @@ import com.vocalcore.console.ui.theme.ConsoleColors
 @Composable
 fun ManualOverrideDialog(
     scene: DspSceneParams,
+    ownerName: String,
     onUpdate: ((DspSceneParams) -> DspSceneParams) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -57,7 +64,7 @@ fun ManualOverrideDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (scene.autopilotEnabled) "MANUAL DSP OVERRIDE (DRAG TO ENGAGE)" else "MANUAL DSP OVERRIDE · IIS NDU",
+                    text = if (scene.autopilotEnabled) "MANUAL DSP OVERRIDE (DRAG TO ENGAGE)" else "MANUAL DSP OVERRIDE · ${ownerName.uppercase()}",
                     color = ConsoleColors.TextPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -307,6 +314,75 @@ fun RecordingsListDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close", color = ConsoleColors.CyanBright)
+            }
+        }
+    )
+}
+
+@Composable
+fun OwnerRenameDialog(
+    currentName: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var draft by remember(currentName) { mutableStateOf(currentName) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ConsoleColors.PanelBg,
+        title = {
+            Text(
+                text = "CUSTOMIZE OWNER / STUDIO NAME",
+                color = ConsoleColors.GoldHighlight,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Displayed on the brushed-gold console nameplate and saved across restarts.",
+                    color = ConsoleColors.TextSecondary,
+                    fontSize = 11.sp
+                )
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { if (it.length <= 24) draft = it },
+                    singleLine = true,
+                    label = { Text("Owner / Studio Name", fontSize = 11.sp) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = ConsoleColors.TextPrimary,
+                        unfocusedTextColor = ConsoleColors.TextPrimary,
+                        focusedBorderColor = ConsoleColors.GoldHighlight,
+                        unfocusedBorderColor = ConsoleColors.BezelHighlight,
+                        focusedLabelColor = ConsoleColors.GoldHighlight,
+                        unfocusedLabelColor = ConsoleColors.TextSecondary,
+                        cursorColor = ConsoleColors.CyanBright
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = {
+                    onSave("Iis Ndu")
+                    onDismiss()
+                }) {
+                    Text("Reset (Iis Ndu)", color = ConsoleColors.TextSecondary, fontSize = 11.sp)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = ConsoleColors.TextMuted, fontSize = 11.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(draft)
+                onDismiss()
+            }) {
+                Text("Save Name", color = ConsoleColors.GoldHighlight, fontWeight = FontWeight.Bold)
             }
         }
     )

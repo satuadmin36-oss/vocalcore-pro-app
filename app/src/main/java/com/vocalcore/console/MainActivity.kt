@@ -36,8 +36,11 @@ import com.vocalcore.console.ui.theme.VocalCoreConsoleTheme
 
 class MainActivity : ComponentActivity() {
 
+    private enum class PhotoPickTarget { OWNER_AVATAR, CONSOLE_WALLPAPER }
+
     private val viewModel: ConsoleViewModel by viewModels()
     private var pendingPadImportIndex: Int = -1
+    private var pendingPhotoTarget: PhotoPickTarget = PhotoPickTarget.OWNER_AVATAR
     private var micGranted by mutableStateOf(false)
     private var permissionPromptedOnce = false
 
@@ -63,7 +66,10 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            viewModel.saveOwnerPhoto(uri)
+            when (pendingPhotoTarget) {
+                PhotoPickTarget.OWNER_AVATAR -> viewModel.saveOwnerPhoto(uri)
+                PhotoPickTarget.CONSOLE_WALLPAPER -> viewModel.saveConsoleWallpaper(uri)
+            }
         }
     }
 
@@ -71,11 +77,15 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
-            viewModel.saveOwnerPhoto(uri)
+            when (pendingPhotoTarget) {
+                PhotoPickTarget.OWNER_AVATAR -> viewModel.saveOwnerPhoto(uri)
+                PhotoPickTarget.CONSOLE_WALLPAPER -> viewModel.saveConsoleWallpaper(uri)
+            }
         }
     }
 
-    private fun launchOwnerPhotoPicker() {
+    private fun launchPhotoPicker(target: PhotoPickTarget) {
+        pendingPhotoTarget = target
         val launchedModern = runCatching {
             if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(this)) {
                 photoPickerLauncher.launch(
@@ -122,7 +132,8 @@ class MainActivity : ComponentActivity() {
                                 importAudioLauncher.launch(arrayOf("audio/*"))
                             }
                         },
-                        onPickOwnerPhoto = { launchOwnerPhotoPicker() }
+                        onPickOwnerPhoto = { launchPhotoPicker(PhotoPickTarget.OWNER_AVATAR) },
+                        onPickConsoleWallpaper = { launchPhotoPicker(PhotoPickTarget.CONSOLE_WALLPAPER) }
                     )
                 } else {
                     LaunchedEffect(Unit) {

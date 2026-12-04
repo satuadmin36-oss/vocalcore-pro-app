@@ -47,6 +47,7 @@ Java_com_vocalcore_console_audio_NativeDspBridge_nativeUpdateControls(
         JNIEnv* env,
         jobject,
         jboolean autopilotEnabled,
+        jboolean fxEqEnabled,
         jboolean vocalMute,
         jboolean vocalDoublerEnabled,
         jfloat inputTrimDb,
@@ -64,6 +65,7 @@ Java_com_vocalcore_console_audio_NativeDspBridge_nativeUpdateControls(
 
     vocalcore::DspControlParams p;
     p.autopilotEnabled = (autopilotEnabled == JNI_TRUE);
+    p.fxEqEnabled = (fxEqEnabled == JNI_TRUE);
     p.vocalMute = (vocalMute == JNI_TRUE);
     p.vocalDoublerEnabled = (vocalDoublerEnabled == JNI_TRUE);
     p.inputTrimDb = inputTrimDb;

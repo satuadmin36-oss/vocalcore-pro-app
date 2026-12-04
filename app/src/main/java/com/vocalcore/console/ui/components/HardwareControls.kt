@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -117,16 +119,18 @@ private fun RackScrew(modifier: Modifier = Modifier) {
 }
 
 /**
- * Classy brushed-gold engraved owner nameplate ("IIS NDU").
+ * Classy brushed-gold engraved owner nameplate ("Iis Ndu") with tap-to-edit action.
  */
 @Composable
 fun OwnerNameplateBadge(
-    ownerName: String = "IIS NDU",
+    ownerName: String = "Iis Ndu",
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(4.dp)
     Row(
         modifier = modifier
+            .widthIn(max = 112.dp)
             .clip(shape)
             .background(
                 Brush.linearGradient(
@@ -140,25 +144,141 @@ fun OwnerNameplateBadge(
                 )
             )
             .border(1.dp, Color(0xFFFFEBA8).copy(alpha = 0.65f), shape)
-            .padding(horizontal = 7.dp, vertical = 2.dp),
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Canvas(modifier = Modifier.size(3.5.dp)) {
             if (size.width > 1f) drawCircle(color = ConsoleColors.GoldEngravedText.copy(alpha = 0.6f))
         }
         Text(
-            text = ownerName,
+            text = ownerName.uppercase(),
             color = ConsoleColors.GoldEngravedText,
-            fontSize = 9.sp,
+            fontSize = 8.5.sp,
             fontWeight = FontWeight.Black,
             fontFamily = FontFamily.SansSerif,
-            letterSpacing = 1.1.sp,
+            letterSpacing = 0.9.sp,
             maxLines = 1,
-            softWrap = false
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
-        Canvas(modifier = Modifier.size(3.5.dp)) {
-            if (size.width > 1f) drawCircle(color = ConsoleColors.GoldEngravedText.copy(alpha = 0.6f))
+        if (onClick != null) {
+            Icon(
+                imageVector = Icons.Default.Edit,
+                contentDescription = "Edit Owner Name",
+                tint = ConsoleColors.GoldEngravedText.copy(alpha = 0.8f),
+                modifier = Modifier.size(9.dp)
+            )
+        } else {
+            Canvas(modifier = Modifier.size(3.5.dp)) {
+                if (size.width > 1f) drawCircle(color = ConsoleColors.GoldEngravedText.copy(alpha = 0.6f))
+            }
+        }
+    }
+}
+
+/**
+ * Tactile 3D hardware ON/OFF rocker switch with glowing LED indicator and physical toggle tilt.
+ */
+@Composable
+fun HardwareRockerSwitch(
+    label: String,
+    isOn: Boolean,
+    onLedColor: Color = ConsoleColors.EmeraldOptimal,
+    offLedColor: Color = ConsoleColors.CrimsonClip,
+    enabled: Boolean = true,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(5.dp)
+    val activeColor = if (isOn) onLedColor else offLedColor
+    Row(
+        modifier = modifier
+            .height(26.dp)
+            .clip(shape)
+            .background(ConsoleColors.RecessedWell)
+            .border(1.dp, activeColor.copy(alpha = 0.65f), shape)
+            .clickable(enabled = enabled, onClick = onToggle)
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        // LED status indicator dot
+        Canvas(modifier = Modifier.size(6.dp)) {
+            if (size.width > 1f) {
+                val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                drawCircle(
+                    color = activeColor.copy(alpha = 0.35f),
+                    radius = size.minDimension * 0.5f,
+                    center = c
+                )
+                drawCircle(
+                    color = activeColor,
+                    radius = size.minDimension * 0.34f,
+                    center = c
+                )
+            }
+        }
+
+        Column(
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.Start
+        ) {
+            Text(
+                text = label,
+                color = ConsoleColors.TextSecondary,
+                fontSize = 6.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                lineHeight = 7.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = if (isOn) "ON" else "OFF",
+                color = activeColor,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Black,
+                fontFamily = FontFamily.Monospace,
+                lineHeight = 9.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+
+        // Physical 3D rocker paddle
+        Box(
+            modifier = Modifier
+                .width(18.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(Color(0xFF0A0D13))
+                .border(1.dp, Color(0xFF2B3548), RoundedCornerShape(3.dp))
+                .padding(1.5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(if (isOn) Alignment.CenterEnd else Alignment.CenterStart)
+                    .width(9.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            if (isOn) {
+                                listOf(Color(0xFF6B7B93), Color(0xFF394456))
+                            } else {
+                                listOf(Color(0xFF475264), Color(0xFF222834))
+                            }
+                        )
+                    )
+                    .border(
+                        0.7.dp,
+                        if (isOn) activeColor.copy(alpha = 0.7f) else Color(0xFF526078),
+                        RoundedCornerShape(2.dp)
+                    )
+            )
         }
     }
 }

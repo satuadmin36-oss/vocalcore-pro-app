@@ -41,15 +41,21 @@ class UsbOtgAudioRouter(
 
     private var watchdogJob: Job? = null
     private var started = false
+    @Volatile
+    private var enginePowered = true
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-            evaluateAndRoute(forceRestart = true)
+            evaluateAndRoute(forceRestart = enginePowered)
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-            evaluateAndRoute(forceRestart = true)
+            evaluateAndRoute(forceRestart = enginePowered)
         }
+    }
+
+    fun setEnginePowered(powered: Boolean) {
+        enginePowered = powered
     }
 
     fun startWatchdog() {
@@ -64,7 +70,7 @@ class UsbOtgAudioRouter(
             val probeBuf = FloatArray(229)
             while (isActive) {
                 delay(750L)
-                if (!NativeDspBridge.isLoaded) continue
+                if (!enginePowered || !NativeDspBridge.isLoaded) continue
                 if (NativeDspBridge.safeReadTelemetry(probeBuf)) {
                     val disconnected = probeBuf[26] > 0.5f
                     val running = probeBuf[24] > 0.5f
@@ -174,7 +180,9 @@ class UsbOtgAudioRouter(
                 reconnectCount = prev.reconnectCount + (if (forceRestart) 1 else 0)
             )
             _routeState.value = next
-            onRouteChanged(next)
+            if (enginePowered) {
+                onRouteChanged(next)
+            }
         }
     }
 }

@@ -321,9 +321,11 @@ void VocalDspChain::processBlock(const float* monoIn,
         gateGain_ += ((gateTarget > gateGain_) ? gateAttCoeff : gateRelCoeff) * (gateTarget - gateGain_);
         x *= gateGain_;
 
-        // 4. 6-Band Parametric EQ
-        for (size_t b = 0; b < 6; ++b) {
-            x = eqBands_[b].process(x);
+        // 4. 6-Band Parametric EQ (bypassed when FX/EQ switch is OFF)
+        if (params_.fxEqEnabled) {
+            for (size_t b = 0; b < 6; ++b) {
+                x = eqBands_[b].process(x);
+            }
         }
 
         // 5. Self-Tuning Dynamic De-Esser (5.5kHz - 8.5kHz)
@@ -393,22 +395,24 @@ void VocalDspChain::processBlock(const float* monoIn,
 
         float targetRevMix = 0.0f;
         float targetDelMix = 0.0f;
-        if (params_.autopilotEnabled) {
-            // Singing (score ~1.0) -> rich Studio Reverb + subtle Delay
-            // Speech (score ~0.0) -> 90% ducked Auto-Dry Host Mode
-            const float singScale = clampf((speechSingingScore_ - 0.25f) / 0.65f, 0.0f, 1.0f);
-            targetRevMix = 0.025f + singScale * 0.26f;
-            targetDelMix = 0.008f + singScale * 0.11f;
-        } else {
-            targetRevMix = params_.manualReverbMix;
-            targetDelMix = params_.manualDelayMix;
+        if (params_.fxEqEnabled) {
+            if (params_.autopilotEnabled) {
+                // Singing (score ~1.0) -> rich Studio Reverb + subtle Delay
+                // Speech (score ~0.0) -> 90% ducked Auto-Dry Host Mode
+                const float singScale = clampf((speechSingingScore_ - 0.25f) / 0.65f, 0.0f, 1.0f);
+                targetRevMix = 0.025f + singScale * 0.26f;
+                targetDelMix = 0.008f + singScale * 0.11f;
+            } else {
+                targetRevMix = params_.manualReverbMix;
+                targetDelMix = params_.manualDelayMix;
+            }
         }
 
         const float activeRevMix = reverbMixSmoother_.process(targetRevMix) * duckFactor;
         const float activeDelMix = delayMixSmoother_.process(targetDelMix) * duckFactor;
         const float manualDblTarget = clampf(params_.manualDoublerAmount * 0.40f, 0.0f, 0.40f);
         const float activeDblMix = doublerMixSmoother_.process(
-            params_.vocalDoublerEnabled
+            (params_.fxEqEnabled && params_.vocalDoublerEnabled)
                 ? (params_.autopilotEnabled ? (0.04f + 0.16f * speechSingingScore_) : manualDblTarget)
                 : 0.0f
         );
@@ -573,8 +577,10 @@ void VocalDspChain::runAnalysisFrame() {
     const auto& freqs = fft_.displayFrequencies();
     for (size_t d = 0; d < Radix2Fft1024::kDisplayBands; ++d) {
         float db = hpf_.magnitudeDb(freqs[d], sampleRate_);
-        for (size_t b = 0; b < 6; ++b) {
-            db += eqBands_[b].magnitudeDb(freqs[d], sampleRate_);
+        if (params_.fxEqEnabled) {
+            for (size_t b = 0; b < 6; ++b) {
+                db += eqBands_[b].magnitudeDb(freqs[d], sampleRate_);
+            }
         }
         for (int n = 0; n < 4; ++n) {
             if (notchActive_[n]) {
