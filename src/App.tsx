@@ -1,5 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bluetooth,
+  BluetoothConnected,
+  BluetoothOff,
   Camera,
   Check,
   Code2,
@@ -7,23 +10,30 @@ import {
   Download,
   Folder,
   FolderOpen,
-  Lock,
-  LockOpen,
+  HelpCircle,
   Mic,
   MicOff,
+  Minus,
+  Music,
+  Pause,
   Pencil,
   Play,
+  Plus,
   Radio,
+  RefreshCw,
   Repeat,
   Share2,
   Sliders,
+  Speaker,
   Square,
   Trash2,
+  Tv,
   Usb,
+  Volume2,
   X,
 } from 'lucide-react';
 import { ANDROID_PROJECT_FILES, ProjectSourceFile } from './androidProjectManifest';
-import { ConsoleTelemetry, WebConsoleAudioEngine } from './webAudioConsole';
+import { BluetoothDeviceLike, ConsoleTelemetry, WebConsoleAudioEngine } from './webAudioConsole';
 
 interface PadItem {
   index: number;
@@ -42,17 +52,6 @@ interface DemoRecording {
   blobUrl: string;
 }
 
-const INITIAL_PADS: PadItem[] = [
-  { index: 0, label: 'AIRHORN', color: '#EF4444', loop: false },
-  { index: 1, label: 'APPLAUSE', color: '#10B981', loop: false },
-  { index: 2, label: 'RIMSHOT', color: '#F59E0B', loop: false },
-  { index: 3, label: 'GIFT CHIME', color: '#06B6D4', loop: false },
-  { index: 4, label: 'SUB DROP', color: '#8B5CF6', loop: false },
-  { index: 5, label: 'TALK BGM', color: '#3B82F6', loop: true },
-  { index: 6, label: 'COUNTDOWN', color: '#EC4899', loop: false },
-  { index: 7, label: 'OUTRO PAD', color: '#14B8A6', loop: false },
-];
-
 interface ScenePreset {
   name: string;
   shortLabel: string;
@@ -67,6 +66,58 @@ interface ScenePreset {
   bpm: number;
   eqDb: number[];
 }
+
+interface YouTubePlayerLike {
+  playVideo: () => void;
+  pauseVideo: () => void;
+  setVolume: (volume: number) => void;
+  loadVideoById: (videoId: string) => void;
+  destroy: () => void;
+  getPlayerState?: () => number;
+}
+
+interface YouTubeWindow extends Window {
+  YT?: {
+    Player: new (
+      el: HTMLElement | string,
+      opts: {
+        videoId?: string;
+        playerVars?: Record<string, string | number>;
+        events?: {
+          onReady?: (e: { target: YouTubePlayerLike }) => void;
+          onStateChange?: (e: { data: number }) => void;
+          onError?: () => void;
+        };
+      }
+    ) => YouTubePlayerLike;
+    PlayerState?: {
+      PLAYING: number;
+      PAUSED: number;
+      ENDED: number;
+    };
+  };
+  onYouTubeIframeAPIReady?: () => void;
+}
+
+type BluetoothNavigator = Navigator & {
+  bluetooth?: {
+    requestDevice: (options: {
+      acceptAllDevices?: boolean;
+      optionalServices?: string[];
+    }) => Promise<BluetoothDeviceLike>;
+  };
+};
+
+const INITIAL_PADS: PadItem[] = [
+  { index: 0, label: 'AIRHORN', color: '#EF4444', loop: false },
+  { index: 1, label: 'APPLAUSE', color: '#10B981', loop: false },
+  { index: 2, label: 'RIMSHOT', color: '#F59E0B', loop: false },
+  { index: 3, label: 'GIFT CHIME', color: '#06B6D4', loop: false },
+  { index: 4, label: 'SUB DROP', color: '#8B5CF6', loop: false },
+  { index: 5, label: 'TALK BGM', color: '#3B82F6', loop: true },
+  { index: 6, label: 'COUNTDOWN', color: '#EC4899', loop: false },
+  { index: 7, label: 'OUTRO PAD', color: '#14B8A6', loop: false },
+];
 
 const PRESETS: ScenePreset[] = [
   {
@@ -129,9 +180,51 @@ const PRESETS: ScenePreset[] = [
 
 const EQ_BAND_LABELS = ['110Hz', '290Hz', '650Hz', '1.8kHz', '3.2kHz', '10.5kHz'];
 const FADER_DB_SCALE = ['+10', '+5', '0', '-5', '-10', '-20', '-40', '-∞'];
+const VALID_YT_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
+
+function extractYouTubeVideoId(rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+  if (VALID_YT_ID_REGEX.test(trimmed)) return trimmed;
+
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const url = new URL(withProto);
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'youtu.be') {
+      const candidate = url.pathname.split('/').filter(Boolean)[0] || '';
+      return VALID_YT_ID_REGEX.test(candidate) ? candidate : null;
+    }
+    if (
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'music.youtube.com' ||
+      host === 'youtube-nocookie.com'
+    ) {
+      const vParam = url.searchParams.get('v');
+      if (vParam && VALID_YT_ID_REGEX.test(vParam)) return vParam;
+      const parts = url.pathname.split('/').filter(Boolean);
+      const markerIdx = parts.findIndex((p) => ['embed', 'shorts', 'live', 'v'].includes(p));
+      if (markerIdx !== -1 && parts[markerIdx + 1] && VALID_YT_ID_REGEX.test(parts[markerIdx + 1])) {
+        return parts[markerIdx + 1];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function normToGainDbLabel(norm: number): string {
+  if (norm <= 0.01) return '-∞dB';
+  const db = 20 * Math.log10(norm / 0.72);
+  const clamped = Math.max(-48, Math.min(10, db));
+  return `${clamped >= 0 ? '+' : ''}${clamped.toFixed(0)}dB`;
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<'console' | 'source'>('console');
+  const [leftScreenMode, setLeftScreenMode] = useState<'fft' | 'karaoke'>('fft');
   const [autopilot, setAutopilot] = useState(true);
   const [vocalMute, setVocalMute] = useState(false);
   const [doubler, setDoubler] = useState(true);
@@ -154,6 +247,25 @@ export default function App() {
   const [sceneA, setSceneA] = useState<ScenePreset>(PRESETS[0]);
   const [sceneB, setSceneB] = useState<ScenePreset>(PRESETS[1]);
 
+  // Karaoke YouTube state
+  const [ytInput, setYtInput] = useState('');
+  const [ytVideoId, setYtVideoId] = useState<string | null>(null);
+  const [ytPlaying, setYtPlaying] = useState(false);
+  const [ytError, setYtError] = useState<string | null>(null);
+  const [karaokeKeySemitones, setKaraokeKeySemitones] = useState(0);
+  const [karaokeVocalCut, setKaraokeVocalCut] = useState(false);
+
+  // Bluetooth Speaker & Audio Output state
+  const [bluetoothModalOpen, setBluetoothModalOpen] = useState(false);
+  const [btGuideOpen, setBtGuideOpen] = useState(false);
+  const [btConnected, setBtConnected] = useState(false);
+  const [btDeviceName, setBtDeviceName] = useState<string | null>(null);
+  const [btScanning, setBtScanning] = useState(false);
+  const [btStatusNote, setBtStatusNote] = useState<string | null>(null);
+  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [selectedSinkId, setSelectedSinkId] = useState<string>('default');
+  const [sinkSupported, setSinkSupported] = useState(false);
+
   const [pads, setPads] = useState<PadItem[]>(INITIAL_PADS);
   const [playingMask, setPlayingMask] = useState(0);
   const [manualOpen, setManualOpen] = useState(false);
@@ -165,11 +277,11 @@ export default function App() {
   const [recordings, setRecordings] = useState<DemoRecording[]>(() => [
     {
       id: 'init-demo',
-      name: 'VocalCore_IisNdu_StudioCheck.wav',
+      name: 'VocalCore_IisNdu_CekStudio.wav',
       formatLabel: '24-bit / 48kHz WAV',
       durationSec: 4,
       sizeKb: 1152,
-      dateLabel: 'Ready',
+      dateLabel: 'Siap',
       blobUrl: createSynthesizedWavUrl(4),
     },
   ]);
@@ -177,9 +289,9 @@ export default function App() {
   const [playbackProgress, setPlaybackProgress] = useState(0);
 
   const [actionFeed, setActionFeed] = useState<string[]>([
-    'Auto-Gate locked at -52dB · HPF 92Hz',
+    'Auto-Gate terkunci -52dB · HPF 92Hz',
     'Auto-EQ: Cut 290Hz -3.1dB · Boost 3.2kHz +2.4dB',
-    'AGC Target Locked at -14.0 LUFS',
+    'Target AGC Terkunci -14.0 LUFS',
   ]);
 
   const [telemetry, setTelemetry] = useState<ConsoleTelemetry>({
@@ -196,7 +308,7 @@ export default function App() {
     singingConfidence: 0.88,
     activeReverbMix: 0.26,
     activeDelayMix: 0.11,
-    healthStatus: 'CRYSTAL CLEAR - OPTIMAL',
+    healthStatus: 'OPTIMAL - SUARA JERNIH',
     rawBands: new Array(64).fill(-65),
     procBands: new Array(64).fill(-65),
     eqCurve: new Array(64).fill(0),
@@ -242,20 +354,202 @@ export default function App() {
   const tapTimesRef = useRef<number[]>([]);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
 
+  const ytContainerRef = useRef<HTMLDivElement | null>(null);
+  const ytPlayerRef = useRef<YouTubePlayerLike | null>(null);
+  const ytVolumeRef = useRef<number>(62);
+
+  const btDeviceRef = useRef<BluetoothDeviceLike | null>(null);
+
+  const pushAction = useCallback((msg: string) => {
+    setActionFeed((prev) => [msg, ...prev].slice(0, 8));
+  }, []);
+
+  const refreshAudioOutputs = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    try {
+      const list = await engine.listAudioOutputs();
+      setAudioOutputs(list);
+    } catch {
+      setAudioOutputs([]);
+    }
+  }, []);
+
   useEffect(() => {
     const engine = new WebConsoleAudioEngine();
     engineRef.current = engine;
+    setSinkSupported(engine.supportsAudioSinkSelection());
+    refreshAudioOutputs();
+
+    const handleDeviceChange = () => {
+      refreshAudioOutputs();
+    };
+    navigator.mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
+
     return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
+      if (btDeviceRef.current?.gatt?.connected) {
+        try {
+          btDeviceRef.current.gatt.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      ytPlayerRef.current?.destroy();
       engine.dispose();
       audioPlayerRef.current?.pause();
     };
-  }, []);
+  }, [refreshAudioOutputs]);
 
   useEffect(() => {
     if (!isRecording) return;
     const timer = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
     return () => window.clearInterval(timer);
   }, [isRecording]);
+
+  // Sync Web Audio DSP parameters with faders & karaoke controls
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setMicTrimDb(inputTrimDb);
+  }, [inputTrimDb]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setFxMix(fxEqEnabled ? reverbMix : 0);
+  }, [reverbMix, fxEqEnabled]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setSoundboardGain(sbMasterGain);
+  }, [sbMasterGain]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setMasterGain(enginePowerOn ? masterGain : 0);
+  }, [masterGain, enginePowerOn]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setKaraokeVocalCut(karaokeVocalCut);
+  }, [karaokeVocalCut]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setKaraokePitchSemitones(karaokeKeySemitones);
+  }, [karaokeKeySemitones]);
+
+  // Sync BGM + Master faders to YouTube Karaoke player volume
+  const effectiveBgmVolumePct = Math.round(
+    Math.max(0, Math.min(100, (sbMasterGain / 1.25) * 100 * Math.min(1.15, masterGain / 0.9)))
+  );
+
+  useEffect(() => {
+    ytVolumeRef.current = effectiveBgmVolumePct;
+    if (ytPlayerRef.current) {
+      try {
+        ytPlayerRef.current.setVolume(effectiveBgmVolumePct);
+      } catch {
+        // ignore if player not yet ready
+      }
+    }
+    const iframe = ytContainerRef.current?.querySelector('iframe');
+    if (iframe?.contentWindow) {
+      try {
+        iframe.contentWindow.postMessage(
+          JSON.stringify({ event: 'command', func: 'setVolume', args: [effectiveBgmVolumePct] }),
+          '*'
+        );
+      } catch {
+        // ignore cross-origin postMessage hiccups
+      }
+    }
+  }, [effectiveBgmVolumePct]);
+
+  // Load & mount YouTube IFrame API when a valid video ID is set
+  useEffect(() => {
+    if (!ytVideoId) return;
+
+    const mountPlayer = () => {
+      const win = window as YouTubeWindow;
+      const hostEl = ytContainerRef.current;
+      if (!hostEl || !win.YT?.Player) return;
+
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.loadVideoById(ytVideoId);
+          ytPlayerRef.current.setVolume(ytVolumeRef.current);
+          return;
+        } catch {
+          ytPlayerRef.current.destroy();
+          ytPlayerRef.current = null;
+        }
+      }
+
+      hostEl.innerHTML = '';
+      const targetDiv = document.createElement('div');
+      targetDiv.id = 'vocalcore-yt-iframe-target';
+      targetDiv.className = 'w-full h-full';
+      hostEl.appendChild(targetDiv);
+
+      ytPlayerRef.current = new win.YT.Player(targetDiv, {
+        videoId: ytVideoId,
+        playerVars: {
+          autoplay: 1,
+          rel: 0,
+          modestbranding: 1,
+          playsinline: 1,
+          enablejsapi: 1,
+          origin: window.location.origin,
+        },
+        events: {
+          onReady: (e) => {
+            e.target.setVolume(ytVolumeRef.current);
+            e.target.playVideo();
+            setYtPlaying(true);
+            setYtError(null);
+          },
+          onStateChange: (e) => {
+            const state = e.data;
+            if (state === 1) {
+              setYtPlaying(true);
+            } else if (state === 2 || state === 0) {
+              setYtPlaying(false);
+            }
+          },
+          onError: () => {
+            setYtError('Video tidak dapat diputar di embed (dibatasi pemilik video atau ID tidak tersedia).');
+            setYtPlaying(false);
+          },
+        },
+      });
+    };
+
+    const win = window as YouTubeWindow;
+    if (win.YT?.Player) {
+      mountPlayer();
+      return;
+    }
+
+    const existingScript = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
+    const prevReady = win.onYouTubeIframeAPIReady;
+    win.onYouTubeIframeAPIReady = () => {
+      prevReady?.();
+      mountPlayer();
+    };
+
+    if (!existingScript) {
+      const script = document.createElement('script');
+      script.src = 'https://www.youtube.com/iframe_api';
+      script.async = true;
+      document.head.appendChild(script);
+    }
+  }, [ytVideoId]);
 
   useEffect(() => {
     let raf = 0;
@@ -272,6 +566,11 @@ export default function App() {
           hpfHz,
           reverbMix,
           delayMix,
+          micTrimDb: inputTrimDb,
+          bgmGain: sbMasterGain,
+          masterGain,
+          karaokePlaying: Boolean(ytVideoId && ytPlaying),
+          karaokeVocalCut,
           simMode,
         });
         setTelemetry(snap);
@@ -283,20 +582,34 @@ export default function App() {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [enginePowerOn, fxEqEnabled, consoleWallpaperUrl, autopilot, vocalMute, playingRecId, eqDb, hpfHz, reverbMix, delayMix, simMode]);
-
-  const pushAction = (msg: string) => {
-    setActionFeed((prev) => [msg, ...prev].slice(0, 8));
-  };
+  }, [
+    enginePowerOn,
+    fxEqEnabled,
+    consoleWallpaperUrl,
+    autopilot,
+    vocalMute,
+    playingRecId,
+    eqDb,
+    hpfHz,
+    reverbMix,
+    delayMix,
+    inputTrimDb,
+    sbMasterGain,
+    masterGain,
+    ytVideoId,
+    ytPlaying,
+    karaokeVocalCut,
+    simMode,
+  ]);
 
   const handleToggleMic = async () => {
     if (!engineRef.current) return;
     try {
       const next = await engineRef.current.toggleLiveMic();
       setLiveMicActive(next);
-      pushAction(next ? 'Live Browser Microphone Connected (48kHz)' : 'Switched to Studio Vocal Signal Simulator');
+      pushAction(next ? 'Mikrofon Langsung Tersambung (48kHz)' : 'Beralih ke Simulator Vokal Studio');
     } catch {
-      pushAction('Microphone permission denied; using signal simulator');
+      pushAction('Izin mikrofon ditolak; memakai simulator sinyal');
     }
   };
 
@@ -313,7 +626,7 @@ export default function App() {
     setDoublerAmount(preset.doublerAmount);
     setBpm(preset.bpm);
     setEqDb(preset.eqDb);
-    pushAction(`Preset Loaded: ${preset.name}`);
+    pushAction(`Preset Aktif: ${preset.name}`);
   };
 
   const handleToggleHostDry = () => {
@@ -351,7 +664,130 @@ export default function App() {
       for (let i = 1; i < list.length; i++) sum += list[i] - list[i - 1];
       const nextBpm = Math.max(60, Math.min(200, Math.round(60000 / (sum / (list.length - 1)))));
       setBpm(nextBpm);
-      pushAction(`Tap Tempo Locked: ${nextBpm} BPM`);
+      pushAction(`Tempo Delay Terkunci: ${nextBpm} BPM`);
+    }
+  };
+
+  const handleLoadYouTubeKaraoke = (rawOverride?: string) => {
+    const raw = rawOverride ?? ytInput;
+    const parsedId = extractYouTubeVideoId(raw);
+    if (!parsedId) {
+      setYtError('Link atau ID YouTube tidak valid. Contoh: youtube.com/watch?v=... atau 11 karakter ID.');
+      return;
+    }
+    setYtError(null);
+    if (rawOverride) setYtInput(rawOverride);
+    setYtVideoId(parsedId);
+    setLeftScreenMode('karaoke');
+    pushAction(`Karaoke YouTube Dimuat (${parsedId}) · Volume BGM ${effectiveBgmVolumePct}%`);
+  };
+
+  const handleToggleYouTubePlay = () => {
+    if (!ytPlayerRef.current) return;
+    try {
+      if (ytPlaying) {
+        ytPlayerRef.current.pauseVideo();
+        setYtPlaying(false);
+        pushAction('Karaoke YouTube Dijeda');
+      } else {
+        ytPlayerRef.current.playVideo();
+        setYtPlaying(true);
+        pushAction('Karaoke YouTube Diputar');
+      }
+    } catch {
+      // ignore if embed unavailable
+    }
+  };
+
+  const handleScanBluetoothSpeaker = async () => {
+    const btNav = navigator as BluetoothNavigator;
+    if (!btNav.bluetooth) {
+      setBtStatusNote(
+        'Web Bluetooth API tidak tersedia di browser/iframe ini. Gunakan browser Chrome/Edge di perangkat Anda atau sambungkan speaker lewat Pengaturan Bluetooth HP/Laptop lalu pilih di daftar Output Audio di bawah.'
+      );
+      setBtGuideOpen(true);
+      return;
+    }
+
+    setBtScanning(true);
+    setBtStatusNote(null);
+    try {
+      const device = await btNav.bluetooth.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: [
+          'battery_service',
+          'device_information',
+          '0000110b-0000-1000-8000-00805f9b34fb',
+          '0000110e-0000-1000-8000-00805f9b34fb',
+        ],
+      });
+
+      btDeviceRef.current = device;
+      const name = device.name?.trim() || 'Speaker Bluetooth Aktif';
+      setBtDeviceName(name);
+
+      if (device.gatt) {
+        try {
+          await device.gatt.connect();
+        } catch {
+          // Some classic/dual-mode speakers reject BLE GATT after selection; keep paired reference cleanly
+        }
+      }
+
+      const onDisconnect = () => {
+        setBtConnected(false);
+        setBtStatusNote(`Koneksi BLE ke ${name} terputus.`);
+        pushAction(`Bluetooth Speaker Terputus: ${name}`);
+      };
+      device.addEventListener?.('gattserverdisconnected', onDisconnect);
+
+      setBtConnected(true);
+      setBtStatusNote(`Terhubung ke ${name}. Pastikan output audio sistem/browser mengarah ke speaker ini.`);
+      pushAction(`Bluetooth Tersambung: ${name}`);
+      await refreshAudioOutputs();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      if (/cancel|User cancelled/i.test(message)) {
+        setBtStatusNote('Pemindaian perangkat Bluetooth dibatalkan.');
+      } else {
+        setBtStatusNote(
+          'Pemindaian Web Bluetooth diblokir oleh izin browser atau sandbox iframe. Sambungkan speaker aktif via Bluetooth OS lalu pilih perangkat di daftar Output Audio.'
+        );
+        setBtGuideOpen(true);
+      }
+    } finally {
+      setBtScanning(false);
+    }
+  };
+
+  const handleDisconnectBluetooth = () => {
+    if (btDeviceRef.current?.gatt?.connected) {
+      try {
+        btDeviceRef.current.gatt.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    const prevName = btDeviceName;
+    btDeviceRef.current = null;
+    setBtConnected(false);
+    setBtDeviceName(null);
+    setBtStatusNote('Speaker Bluetooth diputuskan.');
+    if (prevName) {
+      pushAction(`Bluetooth Diputus: ${prevName}`);
+    }
+  };
+
+  const handleSelectAudioOutput = async (deviceId: string, label: string) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const res = await engine.setAudioOutputSink(deviceId);
+    if (res.ok) {
+      setSelectedSinkId(deviceId);
+      setBtStatusNote(`Output audio konsol diarahkan ke: ${label}`);
+      pushAction(`Output Speaker Aktif: ${label}`);
+    } else {
+      setBtStatusNote(res.error || 'Gagal memilih perangkat output.');
     }
   };
 
@@ -388,9 +824,9 @@ export default function App() {
       await engineRef.current.importPadFile(idx, file);
       const label = file.name.replace(/\.[^.]+$/, '').toUpperCase().slice(0, 12);
       setPads((prev) => prev.map((p) => (p.index === idx ? { ...p, label } : p)));
-      pushAction(`Pad ${idx + 1} Imported: ${file.name}`);
+      pushAction(`Pad ${idx + 1} Dimuat: ${file.name}`);
     } catch {
-      pushAction('Failed to decode audio file');
+      pushAction('Gagal membaca file audio');
     }
   };
 
@@ -419,7 +855,7 @@ export default function App() {
           // Ignore storage quota errors
         }
         setOwnerAvatarUrl(dataUrl);
-        pushAction(`Owner Photo Updated · ${ownerName}`);
+        pushAction(`Foto Pemilik Diperbarui · ${ownerName}`);
       };
       img.src = String(reader.result);
     };
@@ -453,7 +889,7 @@ export default function App() {
           // Ignore storage quota errors
         }
         setConsoleWallpaperUrl(dataUrl);
-        pushAction('Analyzer Wallpaper Updated');
+        pushAction('Wallpaper Layar Analyzer Diperbarui');
       };
       img.src = String(reader.result);
     };
@@ -467,7 +903,7 @@ export default function App() {
       // Ignore
     }
     setConsoleWallpaperUrl(null);
-    pushAction('Analyzer Wallpaper Cleared');
+    pushAction('Wallpaper Analyzer Dihapus');
   };
 
   const handleSaveOwnerName = (nextRaw: string) => {
@@ -479,7 +915,7 @@ export default function App() {
       // Ignore
     }
     setRenameOpen(false);
-    pushAction(`Console Owner: ${clean}`);
+    pushAction(`Nama Pemilik Konsol: ${clean}`);
   };
 
   const handleToggleRecording = () => {
@@ -499,12 +935,12 @@ export default function App() {
         blobUrl: createSynthesizedWavUrl(Math.min(dur, 8)),
       };
       setRecordings((prev) => [newRec, ...prev]);
-      pushAction(`Exported ${newRec.name} → Music/VocalCore/`);
+      pushAction(`Rekaman Disimpan: ${newRec.name}`);
     } else {
       handleStopPlayback();
       setRecSeconds(0);
       setIsRecording(true);
-      pushAction(`Recording Started (${recFormat} 48kHz)`);
+      pushAction(`Merekam Sesi (${recFormat} 48kHz)`);
     }
   };
 
@@ -527,7 +963,7 @@ export default function App() {
     audioPlayerRef.current = audio;
     setPlayingRecId(rec.id);
     setPlaybackProgress(0);
-    pushAction(`Playing ${rec.name} · Live Mic Auto-Muted`);
+    pushAction(`Memutar ${rec.name} · Mic Otomatis Mute`);
 
     audio.ontimeupdate = () => {
       if (audio.duration > 0) {
@@ -550,7 +986,7 @@ export default function App() {
       try {
         await navigator.share({
           title: rec.name,
-          text: `VocalCore Pro (Iis Ndu) 48kHz Recording: ${rec.name}`,
+          text: `Rekaman Studio VocalCore Pro (${ownerName}) 48kHz: ${rec.name}`,
         });
         return;
       } catch {
@@ -561,7 +997,7 @@ export default function App() {
     a.href = rec.blobUrl;
     a.download = rec.name;
     a.click();
-    pushAction(`Prepared ${rec.name} for sharing/download`);
+    pushAction(`File ${rec.name} siap diunduh/dibagikan`);
   };
 
   const handleCopyFile = async (file: ProjectSourceFile) => {
@@ -581,6 +1017,19 @@ export default function App() {
   const dispRev = autopilot ? telemetry.activeReverbMix : reverbMix;
   const dispDel = autopilot ? telemetry.activeDelayMix : delayMix;
   const dispDoubler = !doubler ? 0 : autopilot ? 0.25 + telemetry.singingConfidence * 0.55 : doublerAmount;
+
+  const micNorm = (inputTrimDb + 24) / 34;
+  const fxNorm = dispRev / 0.75;
+  const bgmNorm = sbMasterGain / 1.25;
+  const mstNorm = masterGain / 1.35;
+
+  const activeSpeakerOutput = audioOutputs.find((d) => d.deviceId === selectedSinkId);
+  const btHeaderLabel = btConnected && btDeviceName
+    ? btDeviceName
+    : activeSpeakerOutput && selectedSinkId !== 'default'
+      ? activeSpeakerOutput.label || 'Speaker Aktif'
+      : 'Terputus';
+  const anyBluetoothOrExternal = btConnected || (selectedSinkId !== 'default' && Boolean(activeSpeakerOutput));
 
   return (
     <div className="min-h-screen bg-[#07090D] text-slate-100 flex flex-col">
@@ -607,12 +1056,12 @@ export default function App() {
       />
 
       {/* Top Workspace Bar */}
-      <header className="h-14 border-b border-[#1E2634] bg-[#0B0E15] px-5 flex items-center justify-between gap-8 shrink-0">
+      <header className="h-14 border-b border-[#1E2634] bg-[#0B0E15] px-4 lg:px-5 flex items-center justify-between gap-4 shrink-0">
         <div className="text-base font-extrabold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
           VocalCore Pro Console
         </div>
 
-        <nav className="flex items-center gap-6 text-sm font-medium">
+        <nav className="flex items-center gap-5 text-sm font-medium overflow-x-auto">
           <button
             onClick={() => setActiveTab('console')}
             className={`whitespace-nowrap shrink-0 pb-1 border-b-2 transition-colors ${
@@ -621,7 +1070,7 @@ export default function App() {
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            Hardware Mixer Preview
+            Konsol Mixer Audio
           </button>
           <button
             onClick={() => setActiveTab('source')}
@@ -632,35 +1081,60 @@ export default function App() {
             }`}
           >
             <Code2 className="w-4 h-4" />
-            <span>Android Kotlin & C++ Oboe ({ANDROID_PROJECT_FILES.length} files)</span>
+            <span>Kode Sumber Android ({ANDROID_PROJECT_FILES.length} file)</span>
           </button>
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setBluetoothModalOpen(true)}
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors flex items-center gap-1.5 cursor-pointer ${
+              anyBluetoothOrExternal
+                ? 'bg-cyan-500/15 border-cyan-400/60 text-cyan-200'
+                : 'bg-[#151B26] border-[#253042] text-slate-200 hover:border-cyan-500/50'
+            }`}
+          >
+            {anyBluetoothOrExternal ? (
+              <BluetoothConnected className="w-3.5 h-3.5 text-cyan-300" />
+            ) : (
+              <Bluetooth className="w-3.5 h-3.5 text-slate-400" />
+            )}
+            <span className="hidden sm:inline">BLUETOOTH SPEAKER</span>
+            <span className="sm:hidden">BT</span>
+            <span
+              className={`font-mono text-[10px] ${
+                anyBluetoothOrExternal ? 'text-emerald-300' : 'text-slate-400'
+              }`}
+            >
+              · {btHeaderLabel}
+            </span>
+          </button>
+
           <button
             onClick={handleToggleMic}
-            className={`px-3.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors flex items-center gap-1.5 cursor-pointer ${
               liveMicActive
                 ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-300'
                 : 'bg-[#151B26] border-[#253042] text-slate-200 hover:border-cyan-500/50'
             }`}
           >
             <Mic className="w-3.5 h-3.5" />
-            <span>{liveMicActive ? 'Live Mic Active' : 'Use Live Mic'}</span>
+            <span>{liveMicActive ? 'Mikrofon Aktif' : 'Aktifkan Mikrofon'}</span>
           </button>
         </div>
       </header>
 
       {activeTab === 'console' ? (
         <main className="flex-1 p-3 max-w-[1440px] w-full mx-auto flex flex-col gap-2.5">
-          {/* 1. Brushed-Gunmetal Hardware Header Chassis + Editable Gold Studio Nameplate + PWR & FX/EQ Switches */}
+          {/* 1. Brushed-Gunmetal Hardware Header Chassis + Gold Nameplate + PWR & FX/EQ Switches */}
           <section className="hardware-chassis rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 relative">
             <RackScrews />
             <div className="flex items-center gap-2.5 pl-2">
               <button
                 type="button"
                 onClick={() => ownerPhotoInputRef.current?.click()}
-                title={`Tap to change ${ownerName} owner photo`}
+                title={`Ketuk untuk ubah foto pemilik (${ownerName})`}
                 className="relative w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer group focus:outline-none"
               >
                 <canvas
@@ -673,7 +1147,7 @@ export default function App() {
                   {ownerAvatarUrl ? (
                     <img
                       src={ownerAvatarUrl}
-                      alt={`${ownerName} Owner`}
+                      alt={`Pemilik ${ownerName}`}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -685,14 +1159,13 @@ export default function App() {
               <span className="text-xs font-black tracking-widest text-slate-100 whitespace-nowrap">
                 VOCALCORE
               </span>
-              {/* Tappable Brushed-Gold Engraved Studio Nameplate */}
               <button
                 type="button"
                 onClick={() => {
                   setRenameDraft(ownerName);
                   setRenameOpen(true);
                 }}
-                title="Tap to customize owner / studio name"
+                title="Ketuk untuk ubah nama pemilik / studio"
                 className="gold-nameplate px-2.5 py-0.5 rounded border border-amber-200/60 flex items-center gap-1.5 shrink-0 hover:brightness-110 cursor-pointer"
               >
                 <span className="w-1 h-1 rounded-full bg-[#2b1f06]/70" />
@@ -702,10 +1175,10 @@ export default function App() {
                 <Pencil className="w-2.5 h-2.5 text-[#2b1f06]/80" />
               </button>
 
-              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-[11px] font-mono font-semibold whitespace-nowrap">
+              <span className="hidden md:inline-flex items-center gap-1.5 text-emerald-400 text-[11px] font-mono font-semibold whitespace-nowrap">
                 <Usb className="w-3 h-3" />
-                <span>USB OTG Exclusive</span>
-              </div>
+                <span>USB OTG Eksklusif</span>
+              </span>
             </div>
 
             <div className="hidden xl:flex items-center gap-3 px-2.5 py-1 rounded oled-bezel text-[11px] font-mono">
@@ -719,20 +1192,20 @@ export default function App() {
             <div className="flex items-center gap-1.5 pr-2 flex-wrap">
               <div className="flex items-center bg-[#06080C] border border-[#222B3B] rounded p-0.5 text-[10px] font-mono">
                 <button
-                  onClick={() => { setSimMode('singing'); pushAction('Singing Detected (88%): Studio Reverb Engaged'); }}
-                  className={`px-2 py-0.5 rounded ${simMode === 'singing' ? 'bg-cyan-500/25 text-cyan-300' : 'text-slate-400'}`}
+                  onClick={() => { setSimMode('singing'); pushAction('Mode Vokal Nyanyi: Reverb Studio Aktif'); }}
+                  className={`px-2 py-0.5 rounded cursor-pointer ${simMode === 'singing' ? 'bg-cyan-500/25 text-cyan-300' : 'text-slate-400'}`}
                 >
-                  Sing
+                  Nyanyi
                 </button>
                 <button
-                  onClick={() => { setSimMode('speech'); pushAction('Speech Detected: Reverb Ducked 90% (Auto-Dry)'); }}
-                  className={`px-2 py-0.5 rounded ${simMode === 'speech' ? 'bg-emerald-500/25 text-emerald-300' : 'text-slate-400'}`}
+                  onClick={() => { setSimMode('speech'); pushAction('Mode Bicara/Host: Auto-Dry Aktif'); }}
+                  className={`px-2 py-0.5 rounded cursor-pointer ${simMode === 'speech' ? 'bg-emerald-500/25 text-emerald-300' : 'text-slate-400'}`}
                 >
-                  Speech
+                  Bicara
                 </button>
                 <button
-                  onClick={() => { setSimMode('feedback'); pushAction('Feedback 1840Hz Notch -12dB (<15ms)'); }}
-                  className={`px-2 py-0.5 rounded ${simMode === 'feedback' ? 'bg-amber-500/25 text-amber-300' : 'text-slate-400'}`}
+                  onClick={() => { setSimMode('feedback'); pushAction('Feedback 1840Hz Ditekan -12dB (<15ms)'); }}
+                  className={`px-2 py-0.5 rounded cursor-pointer ${simMode === 'feedback' ? 'bg-amber-500/25 text-amber-300' : 'text-slate-400'}`}
                 >
                   Feedback
                 </button>
@@ -746,7 +1219,7 @@ export default function App() {
                 onToggle={() => {
                   const next = !enginePowerOn;
                   setEnginePowerOn(next);
-                  pushAction(next ? 'DSP ENGINE POWER ON · 48kHz Live' : 'DSP ENGINE STANDBY · Safe to Unplug USB OTG');
+                  pushAction(next ? 'MESIN DSP ON · Audio 48kHz Aktif' : 'MESIN DSP STANDBY · Aman Cabut USB OTG');
                 }}
               />
               <HardwareRockerSwitch
@@ -758,19 +1231,19 @@ export default function App() {
                 onToggle={() => {
                   const next = !fxEqEnabled;
                   setFxEqEnabled(next);
-                  pushAction(next ? 'FX / EQ ENGAGED (EQ + Reverb + Delay + Doubler)' : 'FX / EQ BYPASSED (Dry Direct Signal)');
+                  pushAction(next ? 'FX / EQ AKTIF (EQ + Reverb + Delay + Doubler)' : 'FX / EQ BYPASS (Sinyal Vokal Dry)');
                 }}
               />
 
               <HardwareButton
-                label={autopilot ? 'AUTOPILOT' : 'MANUAL'}
+                label={autopilot ? 'AUTO' : 'MANUAL'}
                 active={autopilot}
                 ledColor={autopilot ? '#10B981' : '#F59E0B'}
                 disabled={controlsLocked}
                 onClick={() => {
                   const next = !autopilot;
                   setAutopilot(next);
-                  pushAction(next ? 'AUTOPILOT: ACTIVE' : 'Manual Override Active');
+                  pushAction(next ? 'Mode AUTOPILOT: AKTIF' : 'Mode Kontrol MANUAL Aktif');
                 }}
               />
               <HardwareButton
@@ -779,9 +1252,10 @@ export default function App() {
                 ledColor="#22D3EE"
                 disabled={controlsLocked}
                 onClick={() => setManualOpen(true)}
+                icon={<Sliders className="w-2.5 h-2.5" />}
               />
               <HardwareButton
-                label={controlsLocked ? 'LOCKED' : 'LOCK'}
+                label={controlsLocked ? 'TERKUNCI' : 'LOCK'}
                 active={controlsLocked}
                 ledColor="#EF4444"
                 onClick={() => setControlsLocked((v) => !v)}
@@ -790,44 +1264,77 @@ export default function App() {
           </section>
 
           {/* 2. Main 4-Bay Physical Console Desk */}
-          <section className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-2.5 min-h-[510px]">
-            {/* BAY 1 (5 cols): Recessed OLED Dual FFT + Wallpaper + 7 Rotary Knobs + Scene Morph */}
+          <section className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-2.5 min-h-[520px]">
+            {/* BAY 1 (5 cols): Layar Utama Dual Mode (OLED FFT Spectrum <-> Karaoke YouTube) + 7 Knobs + Scene Morph */}
             <div className="lg:col-span-5 flex flex-col gap-2">
               <div className="flex-1 oled-bezel rounded-lg p-2.5 flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-bold text-slate-100">OLED FFT</span>
-                    <span className="text-slate-400">RAW</span>
-                    <span className="text-cyan-300">DSP</span>
-                    <span className={fxEqEnabled ? 'text-amber-400' : 'text-slate-500'}>
-                      {fxEqEnabled ? '6-EQ' : 'BYP'}
-                    </span>
+                {/* Screen Top Mode Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                  <div className="flex items-center gap-1 bg-[#080C14] border border-[#1E293B] rounded p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setLeftScreenMode('fft')}
+                      className={`px-2 py-1 rounded flex items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                        leftScreenMode === 'fft'
+                          ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/50'
+                          : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                    >
+                      <Tv className="w-3 h-3" />
+                      <span>OLED FFT</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLeftScreenMode('karaoke')}
+                      className={`px-2 py-1 rounded flex items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                        leftScreenMode === 'karaoke'
+                          ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50'
+                          : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                    >
+                      <Music className="w-3 h-3" />
+                      <span>KARAOKE YOUTUBE</span>
+                    </button>
                   </div>
-                  <span className={
-                    !enginePowerOn
-                      ? 'text-rose-400 font-bold'
-                      : !fxEqEnabled
-                        ? 'text-amber-300 font-bold'
-                        : telemetry.singingConfidence >= 0.5
-                          ? 'text-cyan-300 font-bold'
-                          : 'text-emerald-300 font-bold'
-                  }>
+
+                  <span
+                    className={
+                      !enginePowerOn
+                        ? 'text-rose-400 font-bold'
+                        : leftScreenMode === 'karaoke'
+                          ? 'text-amber-300 font-bold'
+                          : !fxEqEnabled
+                            ? 'text-amber-300 font-bold'
+                            : telemetry.singingConfidence >= 0.5
+                              ? 'text-cyan-300 font-bold'
+                              : 'text-emerald-300 font-bold'
+                    }
+                  >
                     {!enginePowerOn
-                      ? 'STANDBY · ENGINE OFF'
-                      : !fxEqEnabled
-                        ? 'FX/EQ BYPASSED · DRY'
-                        : telemetry.singingConfidence >= 0.5
-                          ? `SING · REV ${Math.round(telemetry.activeReverbMix * 100)}%`
-                          : 'HOST SPEECH · AUTO-DRY'}
+                      ? 'STANDBY · MESIN MATI'
+                      : leftScreenMode === 'karaoke'
+                        ? `KARAOKE · BGM ${effectiveBgmVolumePct}%`
+                        : !fxEqEnabled
+                          ? 'FX/EQ BYPASS · DRY'
+                          : telemetry.singingConfidence >= 0.5
+                            ? `NYANYI · REV ${Math.round(telemetry.activeReverbMix * 100)}%`
+                            : 'BICARA · AUTO-DRY'}
                   </span>
                 </div>
 
-                <div className="flex-1 bg-[#030508] border border-[#172131] rounded relative min-h-[210px] overflow-hidden">
+                {/* OLED FFT Mode View */}
+                <div
+                  className={
+                    leftScreenMode === 'fft'
+                      ? 'flex-1 bg-[#030508] border border-[#172131] rounded relative min-h-[225px] overflow-hidden'
+                      : 'hidden'
+                  }
+                >
                   {consoleWallpaperUrl && (
                     <>
                       <img
                         src={consoleWallpaperUrl}
-                        alt="Console Studio Wallpaper"
+                        alt="Wallpaper Studio Konsol"
                         className="absolute inset-0 w-full h-full object-cover"
                       />
                       <div className="absolute inset-0 bg-gradient-to-b from-[#030508]/55 via-[#050912]/45 to-[#030508]/60 pointer-events-none" />
@@ -835,7 +1342,13 @@ export default function App() {
                   )}
                   <canvas ref={canvasRef} width={720} height={260} className="relative z-10 w-full h-full block rounded" />
                   <div className="absolute top-1.5 left-2 right-2 z-20 flex justify-between text-[10px] font-mono text-slate-300 pointer-events-none">
-                    <span>GATE {telemetry.gateThresholdDb}dB · HPF {Math.round(dispHpf)}Hz</span>
+                    <span>
+                      RAW · <span className="text-cyan-300">DSP</span> ·{' '}
+                      <span className={fxEqEnabled ? 'text-amber-300' : 'text-slate-500'}>
+                        {fxEqEnabled ? '6-EQ' : 'BYP'}
+                      </span>{' '}
+                      · GATE {telemetry.gateThresholdDb}dB · HPF {Math.round(dispHpf)}Hz
+                    </span>
                     <span className="text-emerald-400">NOTCH {telemetry.notchFreqs.length}</span>
                   </div>
                   <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1.5">
@@ -843,8 +1356,8 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleRemoveWallpaper}
-                        title="Remove analyzer wallpaper"
-                        className="p-1.5 rounded-full bg-[#1F1016]/80 border border-rose-400/60 text-rose-300 hover:bg-rose-950 cursor-pointer"
+                        title="Hapus wallpaper layar"
+                        className="p-1.5 rounded bg-[#1F1016]/85 border border-rose-400/60 text-rose-300 hover:bg-rose-950 cursor-pointer"
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -852,28 +1365,165 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => wallpaperInputRef.current?.click()}
-                      title="Set or change large analyzer box wallpaper"
-                      className="px-2 py-1 rounded-full bg-[#0A0F18]/80 border border-cyan-400/50 text-slate-100 hover:border-cyan-300 flex items-center gap-1 text-[10px] font-mono font-bold cursor-pointer"
+                      title="Pilih foto wallpaper layar analyzer"
+                      className="px-2 py-1 rounded bg-[#0A0F18]/85 border border-cyan-400/50 text-slate-100 hover:border-cyan-300 flex items-center gap-1 text-[10px] font-mono font-bold cursor-pointer"
                     >
                       <Camera className="w-3 h-3 text-cyan-300" />
-                      <span>{consoleWallpaperUrl ? 'WALLPAPER' : 'PHOTO'}</span>
+                      <span>{consoleWallpaperUrl ? 'WALLPAPER' : 'FOTO'}</span>
                     </button>
                   </div>
                 </div>
 
+                {/* KARAOKE YOUTUBE Mode View */}
+                <div
+                  className={
+                    leftScreenMode === 'karaoke'
+                      ? 'flex-1 bg-[#030508] border border-[#172131] rounded p-2 flex flex-col gap-2 min-h-[225px]'
+                      : 'hidden'
+                  }
+                >
+                  {/* URL Input Bar */}
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={ytInput}
+                      onChange={(e) => setYtInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleLoadYouTubeKaraoke();
+                      }}
+                      placeholder="Tempel link YouTube atau ID video..."
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-[#0A0F18] border border-[#243248] text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleLoadYouTubeKaraoke()}
+                      className="px-3 py-1.5 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold whitespace-nowrap cursor-pointer"
+                    >
+                      Muat Video
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleLoadYouTubeKaraoke('https://www.youtube.com/watch?v=M7lc1UVf-VE')}
+                      title="Muat contoh pemutar YouTube bawaan"
+                      className="px-2.5 py-1.5 rounded bg-[#141C2A] border border-[#293850] text-slate-200 hover:border-amber-400/60 text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                    >
+                      Contoh
+                    </button>
+                  </div>
+
+                  {ytError && (
+                    <div className="text-[11px] text-rose-300 bg-rose-950/50 border border-rose-500/40 rounded px-2.5 py-1">
+                      {ytError}
+                    </div>
+                  )}
+
+                  {/* Video Player Viewport */}
+                  <div className="flex-1 min-h-[135px] bg-[#060910] border border-[#182234] rounded overflow-hidden relative flex items-center justify-center">
+                    <div
+                      ref={ytContainerRef}
+                      className={ytVideoId ? 'w-full h-full min-h-[135px]' : 'hidden'}
+                    />
+                    {!ytVideoId && (
+                      <div className="text-center px-4 py-3 space-y-1.5">
+                        <Music className="w-7 h-7 text-amber-300/80 mx-auto" />
+                        <p className="text-xs font-bold text-slate-200">
+                          Layar Karaoke YouTube Langsung
+                        </p>
+                        <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
+                          Tempel link <span className="font-mono text-cyan-300">youtube.com/watch?v=...</span>,{' '}
+                          <span className="font-mono text-cyan-300">youtu.be/...</span>, atau ID video lalu tekan{' '}
+                          <strong>Muat Video</strong>. Volume otomatis mengikuti fader <strong>BGM</strong>.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick Karaoke Controls: Play/Pause, Nada / Key (-/+), Vocal Cut, BGM Sync */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 items-center text-[10px] font-mono">
+                    <button
+                      type="button"
+                      disabled={!ytVideoId}
+                      onClick={handleToggleYouTubePlay}
+                      className="min-h-[34px] px-2 py-1 rounded border border-[#2B394F] bg-[#121925] text-slate-100 hover:border-cyan-400/60 disabled:opacity-40 flex items-center justify-center gap-1 font-bold cursor-pointer"
+                    >
+                      {ytPlaying ? <Pause className="w-3 h-3 text-amber-300" /> : <Play className="w-3 h-3 text-emerald-300" />}
+                      <span>{ytPlaying ? 'JEDA' : 'PUTAR'}</span>
+                    </button>
+
+                    <div className="min-h-[34px] px-1.5 py-1 rounded border border-[#2B394F] bg-[#0E141E] flex items-center justify-between gap-1">
+                      <span className="text-slate-400 font-bold">KEY</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = Math.max(-6, karaokeKeySemitones - 1);
+                            setKaraokeKeySemitones(next);
+                            pushAction(`Nada / Key Karaoke: ${next > 0 ? `+${next}` : next} st`);
+                          }}
+                          className="w-6 h-6 rounded bg-[#1A2434] border border-[#31415A] text-slate-100 hover:border-cyan-400 flex items-center justify-center cursor-pointer"
+                          aria-label="Turunkan Nada Key"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="min-w-[26px] text-center font-bold text-cyan-300">
+                          {karaokeKeySemitones > 0 ? `+${karaokeKeySemitones}` : karaokeKeySemitones}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = Math.min(6, karaokeKeySemitones + 1);
+                            setKaraokeKeySemitones(next);
+                            pushAction(`Nada / Key Karaoke: ${next > 0 ? `+${next}` : next} st`);
+                          }}
+                          className="w-6 h-6 rounded bg-[#1A2434] border border-[#31415A] text-slate-100 hover:border-cyan-400 flex items-center justify-center cursor-pointer"
+                          aria-label="Naikkan Nada Key"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !karaokeVocalCut;
+                        setKaraokeVocalCut(next);
+                        pushAction(next ? 'Mode Karaoke Vocal Cut: AKTIF' : 'Mode Karaoke Vocal Cut: MATI');
+                      }}
+                      className={`min-h-[34px] px-2 py-1 rounded border font-bold cursor-pointer transition-colors ${
+                        karaokeVocalCut
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-[#121925] border-[#2B394F] text-slate-300 hover:border-amber-400/50'
+                      }`}
+                    >
+                      VOCAL CUT: {karaokeVocalCut ? 'ON' : 'OFF'}
+                    </button>
+
+                    <div className="min-h-[34px] px-2 py-1 rounded border border-[#233044] bg-[#0B1018] flex items-center justify-between text-slate-300">
+                      <span className="text-slate-400">BGM</span>
+                      <span className="text-amber-300 font-bold">{effectiveBgmVolumePct}%</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Health Status & Action Ticker */}
                 <div className="bg-[#090E16] rounded px-2 py-1 flex items-center gap-2.5 overflow-hidden text-[11px] font-mono">
-                  <span className={`font-extrabold whitespace-nowrap shrink-0 ${
-                    telemetry.healthStatus === 'CRYSTAL CLEAR - OPTIMAL'
-                      ? 'text-emerald-400'
-                      : telemetry.healthStatus === 'FEEDBACK SUPPRESSED'
-                        ? 'text-amber-300'
-                        : 'text-rose-400'
-                  }`}>
+                  <span
+                    className={`font-extrabold whitespace-nowrap shrink-0 ${
+                      telemetry.healthStatus === 'OPTIMAL - SUARA JERNIH'
+                        ? 'text-emerald-400'
+                        : telemetry.healthStatus === 'FEEDBACK DITEKAN'
+                          ? 'text-amber-300'
+                          : 'text-rose-400'
+                    }`}
+                  >
                     {telemetry.healthStatus}
                   </span>
                   <div className="flex items-center gap-3 overflow-x-auto whitespace-nowrap text-slate-400">
                     {actionFeed.map((a, i) => (
-                      <span key={i} className={i === 0 ? 'text-slate-200' : 'text-slate-500'}>{a}</span>
+                      <span key={i} className={i === 0 ? 'text-slate-200' : 'text-slate-500'}>
+                        {a}
+                      </span>
                     ))}
                   </div>
                 </div>
@@ -884,11 +1534,11 @@ export default function App() {
                 <div className="grid grid-cols-7 gap-1">
                   <RotaryKnob
                     label="GAIN"
-                    norm={(inputTrimDb + 12) / 24}
+                    norm={(inputTrimDb + 24) / 34}
                     readout={`${inputTrimDb >= 0 ? '+' : ''}${inputTrimDb.toFixed(0)}dB`}
                     color="#22D3EE"
                     disabled={controlsLocked}
-                    onChange={(n) => setInputTrimDb(Math.round(-12 + n * 24))}
+                    onChange={(n) => setInputTrimDb(Math.round(-24 + n * 34))}
                   />
                   <RotaryKnob
                     label="HPF"
@@ -917,7 +1567,7 @@ export default function App() {
                   <RotaryKnob
                     label="REVERB"
                     norm={dispRev / 0.75}
-                    readout={`${Math.round(dispRev * 100)}%`}
+                    readout={`${Math.round((dispRev / 0.75) * 100)}%`}
                     color="#06B6D4"
                     disabled={controlsLocked}
                     onChange={(n) => { setAutopilot(false); setReverbMix(n * 0.75); }}
@@ -925,7 +1575,7 @@ export default function App() {
                   <RotaryKnob
                     label="DELAY"
                     norm={dispDel / 0.55}
-                    readout={`${Math.round(dispDel * 100)}%`}
+                    readout={`${Math.round((dispDel / 0.55) * 100)}%`}
                     color="#22D3EE"
                     disabled={controlsLocked}
                     onChange={(n) => { setAutopilot(false); setDelayMix(n * 0.55); }}
@@ -933,7 +1583,7 @@ export default function App() {
                   <RotaryKnob
                     label="DOUBLER"
                     norm={dispDoubler}
-                    readout={doubler ? `${Math.round(dispDoubler * 100)}%` : 'OFF'}
+                    readout={doubler ? `${Math.round(dispDoubler * 100)}%` : 'MATI'}
                     color="#8B5CF6"
                     disabled={controlsLocked}
                     onChange={(n) => { setAutopilot(false); setDoubler(n > 0.02); setDoublerAmount(n); }}
@@ -977,7 +1627,7 @@ export default function App() {
                         eqDb,
                       });
                       setMorphRatio(0);
-                      pushAction('Saved Current State to Scene A');
+                      pushAction('Disimpan ke Scene A');
                     }}
                   />
                   <input
@@ -989,6 +1639,7 @@ export default function App() {
                     disabled={controlsLocked}
                     onChange={(e) => handleMorphChange(parseFloat(e.target.value))}
                     className="flex-1"
+                    aria-label="Geser Morph Scene A ke B"
                   />
                   <HardwareButton
                     label="SET B"
@@ -1011,63 +1662,81 @@ export default function App() {
                         eqDb,
                       });
                       setMorphRatio(1);
-                      pushAction('Saved Current State to Scene B');
+                      pushAction('Disimpan ke Scene B');
                     }}
                   />
                 </div>
               </div>
             </div>
 
-            {/* BAY 2 (2 cols): 4 Physical 3D Vertical Channel Faders + Printed dB Scale */}
+            {/* BAY 2 (2 cols): 4 Physical 3D Vertical Channel Faders + Responsive (+/-) Volume Step Buttons */}
             <div className="lg:col-span-2 hardware-chassis rounded-lg p-2.5 flex flex-col relative">
               <RackScrews />
               <div className="text-[10px] font-mono font-extrabold text-center text-slate-300 tracking-wider mb-1.5">
-                CHANNEL FADERS
+                FADERS VOLUME
               </div>
-              <div className="flex-1 flex items-stretch gap-1 min-h-[340px]">
-                <div className="flex flex-col justify-between py-6 text-[9px] font-mono text-slate-500 text-right pr-1 select-none">
+              <div className="flex-1 flex items-stretch gap-1 min-h-[380px]">
+                <div className="flex flex-col justify-between py-12 text-[9px] font-mono text-slate-500 text-right pr-0.5 select-none">
                   {FADER_DB_SCALE.map((m) => (
-                    <span key={m} className={m === '0' ? 'text-cyan-300 font-bold' : ''}>{m}</span>
+                    <span key={m} className={m === '0' ? 'text-cyan-300 font-bold' : ''}>
+                      {m}
+                    </span>
                   ))}
                 </div>
                 <HardwareFader
                   label="MIC"
-                  norm={(inputTrimDb + 24) / 34}
-                  readout={`${inputTrimDb >= 0 ? '+' : ''}${inputTrimDb.toFixed(0)}dB`}
+                  norm={micNorm}
+                  pctReadout={`${Math.round(micNorm * 100)}%`}
+                  dbReadout={`${inputTrimDb >= 0 ? '+' : ''}${inputTrimDb.toFixed(0)}dB`}
                   color="#22D3EE"
                   disabled={controlsLocked}
                   onChange={(n) => setInputTrimDb(Math.round(-24 + n * 34))}
+                  onStep={(delta) => {
+                    const nextDb = Math.max(-24, Math.min(10, inputTrimDb + delta * 2));
+                    setInputTrimDb(nextDb);
+                  }}
                 />
                 <HardwareFader
                   label="FX"
-                  norm={dispRev / 0.75}
-                  readout={`${Math.round(dispRev * 100)}%`}
+                  norm={fxNorm}
+                  pctReadout={`${Math.round(fxNorm * 100)}%`}
+                  dbReadout={normToGainDbLabel(fxNorm)}
                   color="#8B5CF6"
                   disabled={controlsLocked}
-                  onChange={(n) => { setAutopilot(false); setReverbMix(n * 0.75); }}
+                  onChange={(n) => {
+                    setAutopilot(false);
+                    setReverbMix(n * 0.75);
+                  }}
+                  onStep={(delta) => {
+                    setAutopilot(false);
+                    const nextNorm = Math.max(0, Math.min(1, fxNorm + delta * 0.05));
+                    setReverbMix(nextNorm * 0.75);
+                  }}
                 />
                 <HardwareFader
                   label="BGM"
-                  norm={sbMasterGain / 1.25}
-                  readout={`${Math.round(sbMasterGain * 100)}%`}
+                  norm={bgmNorm}
+                  pctReadout={`${Math.round(bgmNorm * 100)}%`}
+                  dbReadout={normToGainDbLabel(bgmNorm)}
                   color="#F59E0B"
                   disabled={controlsLocked}
-                  onChange={(n) => {
-                    const v = n * 1.25;
-                    setSbMasterGain(v);
-                    engineRef.current?.setSoundboardGain(v);
+                  onChange={(n) => setSbMasterGain(n * 1.25)}
+                  onStep={(delta) => {
+                    const nextNorm = Math.max(0, Math.min(1, bgmNorm + delta * 0.05));
+                    setSbMasterGain(nextNorm * 1.25);
                   }}
                 />
                 <HardwareFader
                   label="MST"
-                  norm={masterGain / 1.35}
-                  readout={`${Math.round(masterGain * 100)}%`}
+                  norm={mstNorm}
+                  pctReadout={`${Math.round(mstNorm * 100)}%`}
+                  dbReadout={normToGainDbLabel(mstNorm)}
                   color="#10B981"
                   disabled={controlsLocked}
-                  onChange={(n) => {
-                    const v = n * 1.35;
-                    setMasterGain(v);
-                    engineRef.current?.setMasterGain(v);
+                  onChange={(n) => setMasterGain(n * 1.35)}
+                  onStep={(delta) => {
+                    const nextNorm = Math.max(0, Math.min(1, mstNorm + delta * 0.05));
+                    setMasterGain(nextNorm * 1.35);
                   }}
                 />
               </div>
@@ -1077,7 +1746,7 @@ export default function App() {
             <div className="lg:col-span-2 hardware-chassis rounded-lg p-2.5 flex flex-col justify-between gap-2 relative">
               <RackScrews />
               <div className="text-[10px] font-mono font-extrabold text-center text-slate-300 tracking-wider">
-                VU / LUFS LEDS
+                METER VU / LUFS
               </div>
 
               <div className="flex-1 bg-[#06080C] border border-[#1E2634] rounded p-2 grid grid-cols-4 gap-1.5 min-h-[260px]">
@@ -1105,10 +1774,22 @@ export default function App() {
               </div>
 
               <div className="oled-bezel rounded p-2 text-[10px] font-mono space-y-1">
-                <div className="flex justify-between"><span className="text-slate-500">SHORT LUFS</span><span className="text-cyan-300 font-bold">{telemetry.shortLufs.toFixed(1)}</span></div>
-                <div className="flex justify-between"><span className="text-slate-500">INTEG LUFS</span><span className="text-emerald-400 font-bold">{telemetry.integratedLufs.toFixed(1)}</span></div>
-                <div className="flex justify-between"><span className="text-slate-500">DE-ESSER</span><span className="text-amber-300">{telemetry.deEsserGrDb.toFixed(1)}dB</span></div>
-                <div className="flex justify-between"><span className="text-slate-500">AGC GAIN</span><span className="text-slate-300">+{telemetry.agcGainDb.toFixed(1)}dB</span></div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">SHORT LUFS</span>
+                  <span className="text-cyan-300 font-bold">{telemetry.shortLufs.toFixed(1)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">INTEG LUFS</span>
+                  <span className="text-emerald-400 font-bold">{telemetry.integratedLufs.toFixed(1)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">DE-ESSER</span>
+                  <span className="text-amber-300">{telemetry.deEsserGrDb.toFixed(1)}dB</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">AGC GAIN</span>
+                  <span className="text-slate-300">+{telemetry.agcGainDb.toFixed(1)}dB</span>
+                </div>
               </div>
             </div>
 
@@ -1117,7 +1798,9 @@ export default function App() {
               <div className="flex-1 hardware-chassis rounded-lg p-2.5 flex flex-col gap-2 relative">
                 <RackScrews />
                 <div className="flex items-center justify-between gap-2 pl-2 pr-1">
-                  <span className="text-[10px] font-mono font-extrabold text-slate-200 tracking-wider">8-PAD SFX DECK</span>
+                  <span className="text-[10px] font-mono font-extrabold text-slate-200 tracking-wider">
+                    8-PAD SFX DECK
+                  </span>
                   <HardwareButton
                     label="FADE OUT"
                     active={playingMask !== 0}
@@ -1156,16 +1839,16 @@ export default function App() {
                             <button
                               type="button"
                               onClick={(e) => { e.stopPropagation(); handleTogglePadLoop(pad.index); }}
-                              title="Toggle Loop"
-                              className={`p-0.5 rounded ${pad.loop ? 'text-cyan-300' : 'text-slate-500 hover:text-slate-300'}`}
+                              title="Ulangi (Loop)"
+                              className={`p-0.5 rounded cursor-pointer ${pad.loop ? 'text-cyan-300' : 'text-slate-500 hover:text-slate-300'}`}
                             >
                               <Repeat className="w-3 h-3" />
                             </button>
                             <button
                               type="button"
                               onClick={(e) => { e.stopPropagation(); handleImportPadClick(pad.index); }}
-                              title="Import MP3/WAV"
-                              className="p-0.5 rounded text-slate-500 hover:text-slate-200"
+                              title="Impor MP3/WAV"
+                              className="p-0.5 rounded text-slate-500 hover:text-slate-200 cursor-pointer"
                             >
                               <FolderOpen className="w-3 h-3" />
                             </button>
@@ -1210,7 +1893,7 @@ export default function App() {
                     <div className="flex justify-between text-[9px] font-mono">
                       <button
                         onClick={() => !isRecording && setRecFormat((f) => (f === 'WAV' ? 'M4A' : 'WAV'))}
-                        className="text-slate-400 hover:text-slate-200"
+                        className="text-slate-400 hover:text-slate-200 cursor-pointer"
                       >
                         {recFormat === 'WAV' ? '24b WAV' : 'AAC M4A'}
                       </button>
@@ -1237,14 +1920,14 @@ export default function App() {
                   />
 
                   <HardwareButton
-                    label={vocalMute ? 'MUTED' : 'MUTE'}
+                    label={vocalMute ? 'MUTE ON' : 'MUTE'}
                     active={vocalMute}
                     ledColor="#EF4444"
                     disabled={controlsLocked}
                     onClick={() => {
                       const next = !vocalMute;
                       setVocalMute(next);
-                      pushAction(next ? 'Vocal Channel MUTED' : 'Vocal Channel LIVE');
+                      pushAction(next ? 'Saluran Vokal DI-MUTE' : 'Saluran Vokal AKTIF');
                     }}
                     icon={<MicOff className="w-3 h-3" />}
                   />
@@ -1262,7 +1945,7 @@ export default function App() {
                 <button
                   key={g}
                   onClick={() => setFileFilter(g)}
-                  className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap ${
+                  className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer ${
                     fileFilter === g ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-[#161C27] text-slate-300'
                   }`}
                 >
@@ -1275,7 +1958,7 @@ export default function App() {
                 <button
                   key={file.path}
                   onClick={() => setSelectedFile(file)}
-                  className={`w-full text-left px-3 py-2 rounded-md text-xs font-mono transition-colors ${
+                  className={`w-full text-left px-3 py-2 rounded-md text-xs font-mono transition-colors cursor-pointer ${
                     selectedFile.path === file.path
                       ? 'bg-cyan-500/15 border border-cyan-500/50 text-cyan-300'
                       : 'bg-[#0B0E15] border border-transparent text-slate-300 hover:bg-[#161C27]'
@@ -1293,10 +1976,10 @@ export default function App() {
               <span className="font-mono text-xs text-cyan-300 truncate">{selectedFile.path}</span>
               <button
                 onClick={() => handleCopyFile(selectedFile)}
-                className="px-3 py-1 rounded bg-[#161C27] border border-[#263144] text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="px-3 py-1 rounded bg-[#161C27] border border-[#263144] text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {copiedPath === selectedFile.path ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedPath === selectedFile.path ? 'Copied' : 'Copy File'}</span>
+                <span>{copiedPath === selectedFile.path ? 'Disalin' : 'Salin File'}</span>
               </button>
             </div>
             <pre className="flex-1 overflow-auto p-4 text-xs font-mono text-slate-200 leading-relaxed bg-[#07090D]">
@@ -1306,13 +1989,162 @@ export default function App() {
         </main>
       )}
 
+      {/* Bluetooth Speaker Control Modal */}
+      {bluetoothModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="hardware-chassis rounded-xl max-w-lg w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Speaker className="w-5 h-5 text-cyan-300" />
+                <h2 className="text-sm font-extrabold font-mono text-slate-100">
+                  KONEKSI BLUETOOTH SPEAKER AKTIF
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBluetoothModalOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+                aria-label="Tutup panel Bluetooth"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Live Connection Status Card */}
+            <div className="oled-bezel rounded-lg p-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[10px] font-mono text-slate-400 uppercase">Status Koneksi</div>
+                <div className="text-sm font-bold text-slate-100 truncate mt-0.5">
+                  {anyBluetoothOrExternal ? btHeaderLabel : 'Belum Terhubung ke Speaker Bluetooth'}
+                </div>
+                <div
+                  className={`text-xs font-mono mt-0.5 ${
+                    anyBluetoothOrExternal ? 'text-emerald-400' : 'text-amber-300'
+                  }`}
+                >
+                  {anyBluetoothOrExternal ? '● Tersambung' : '○ Terputus'}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {btConnected ? (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectBluetooth}
+                    className="min-h-[40px] px-3 py-2 rounded-md bg-rose-500/20 border border-rose-500/50 text-rose-200 hover:bg-rose-500/30 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <BluetoothOff className="w-3.5 h-3.5" />
+                    <span>Putuskan</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={btScanning}
+                    onClick={handleScanBluetoothSpeaker}
+                    className="min-h-[40px] px-3.5 py-2 rounded-md bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Bluetooth className="w-3.5 h-3.5" />
+                    <span>{btScanning ? 'Memindai...' : 'Pindai & Sambungkan'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {btStatusNote && (
+              <div className="text-xs text-slate-200 bg-[#0B121D] border border-cyan-500/35 rounded-lg p-3 leading-relaxed">
+                {btStatusNote}
+              </div>
+            )}
+
+            {/* Audio Output Sink Routing (A2DP Paired Speakers) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                  <Volume2 className="w-4 h-4 text-emerald-400" />
+                  <span>Pilih Output Speaker (Audio A2DP / Kabel)</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={refreshAudioOutputs}
+                  className="px-2.5 py-1 rounded bg-[#161D2B] border border-[#2B394F] text-[11px] font-semibold text-slate-200 hover:border-cyan-400/50 flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Segarkan</span>
+                </button>
+              </div>
+
+              {!sinkSupported ? (
+                <p className="text-xs text-slate-400 bg-[#0B0F17] border border-[#1E2838] rounded p-2.5">
+                  Browser ini mengarahkan suara langsung melalui output default sistem operasi. Sambungkan speaker aktif via Bluetooth perangkat untuk memutar audio.
+                </p>
+              ) : audioOutputs.length === 0 ? (
+                <p className="text-xs text-slate-400 bg-[#0B0F17] border border-[#1E2838] rounded p-2.5">
+                  Belum ada daftar output terdeteksi. Aktifkan mikrofon sekali atau klik <strong>Segarkan</strong> setelah speaker Bluetooth dipasangkan di sistem.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                  {audioOutputs.map((dev, idx) => {
+                    const label = dev.label || (dev.deviceId === 'default' ? 'Speaker Default Sistem' : `Output Audio #${idx + 1}`);
+                    const selected = selectedSinkId === dev.deviceId;
+                    return (
+                      <button
+                        key={dev.deviceId || idx}
+                        type="button"
+                        onClick={() => handleSelectAudioOutput(dev.deviceId, label)}
+                        className={`w-full min-h-[40px] px-3 py-2 rounded-md border text-left text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                          selected
+                            ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-200 font-bold'
+                            : 'bg-[#101622] border-[#253145] text-slate-300 hover:border-cyan-400/40'
+                        }`}
+                      >
+                        <span className="truncate">{label}</span>
+                        {selected && <Check className="w-4 h-4 text-emerald-400 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Quick Bluetooth Guide Toggle */}
+            <div className="border-t border-[#232D3F] pt-3 space-y-2">
+              <button
+                type="button"
+                onClick={() => setBtGuideOpen((v) => !v)}
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-md bg-[#121824] border border-[#28354B] text-xs font-semibold text-cyan-300 hover:border-cyan-400/60 flex items-center justify-between cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">
+                  <HelpCircle className="w-3.5 h-3.5" />
+                  <span>Panduan Singkat Sambungkan Speaker Aktif</span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-400">{btGuideOpen ? 'TUTUP' : 'BUKA'}</span>
+              </button>
+
+              {btGuideOpen && (
+                <ol className="text-xs text-slate-300 bg-[#080C13] border border-[#1E2738] rounded-lg p-3 space-y-1.5 list-decimal list-inside leading-relaxed">
+                  <li>
+                    Nyalakan speaker aktif Anda dan aktifkan mode <strong>Pairing Bluetooth</strong> hingga lampu indikator berkedip.
+                  </li>
+                  <li>
+                    Klik <strong>Pindai &amp; Sambungkan</strong> untuk koneksi Web Bluetooth langsung pada browser yang mendukung (Chrome/Edge).
+                  </li>
+                  <li>
+                    Untuk speaker stereo A2DP, pasangkan terlebih dahulu lewat <strong>Pengaturan Bluetooth</strong> di HP atau komputer, lalu klik <strong>Segarkan</strong> dan pilih nama speaker pada daftar <strong>Output Speaker</strong> di atas.
+                  </li>
+                </ol>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Manual Override Modal */}
       {manualOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="hardware-chassis rounded-xl max-w-2xl w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-100">Manual DSP Override Drawer · {ownerName}</h2>
-              <button onClick={() => setManualOpen(false)} className="text-slate-400 hover:text-white">
+              <h2 className="text-sm font-bold text-slate-100">Panel Override DSP Manual · {ownerName}</h2>
+              <button onClick={() => setManualOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1321,7 +2153,7 @@ export default function App() {
               <div className="space-y-3">
                 <label className="block">
                   <div className="flex justify-between mb-1 font-mono">
-                    <span className="text-slate-400">HPF Cutoff</span>
+                    <span className="text-slate-400">Filter HPF</span>
                     <span className="text-cyan-300">{hpfHz} Hz</span>
                   </div>
                   <input
@@ -1335,8 +2167,8 @@ export default function App() {
                 </label>
                 <label className="block">
                   <div className="flex justify-between mb-1 font-mono">
-                    <span className="text-slate-400">Reverb Mix</span>
-                    <span className="text-cyan-300">{Math.round(reverbMix * 100)}%</span>
+                    <span className="text-slate-400">Level Reverb</span>
+                    <span className="text-cyan-300">{Math.round((reverbMix / 0.75) * 100)}%</span>
                   </div>
                   <input
                     type="range"
@@ -1350,8 +2182,8 @@ export default function App() {
                 </label>
                 <label className="block">
                   <div className="flex justify-between mb-1 font-mono">
-                    <span className="text-slate-400">Tempo Delay Mix</span>
-                    <span className="text-cyan-300">{Math.round(delayMix * 100)}%</span>
+                    <span className="text-slate-400">Tempo Delay</span>
+                    <span className="text-cyan-300">{Math.round((delayMix / 0.55) * 100)}%</span>
                   </div>
                   <input
                     type="range"
@@ -1393,22 +2225,22 @@ export default function App() {
         </div>
       )}
 
-      {/* Session Recordings Modal (Playback with Auto-Mute + Share + Export) */}
+      {/* Session Recordings Modal */}
       {recordingsOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="hardware-chassis rounded-xl max-w-xl w-full p-5 space-y-3">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-extrabold font-mono text-slate-100">
-                  SESSION RECORDINGS (48kHz)
+                  REKAMAN SESI (48kHz)
                 </h2>
                 {playingRecId && (
                   <p className="text-[11px] font-mono text-amber-300 mt-0.5">
-                    PLAYBACK ACTIVE · LIVE MIC MONITORING MUTED
+                    PEMUTARAN AKTIF · MONITORING MIC OTOMATIS MUTE
                   </p>
                 )}
               </div>
-              <button onClick={() => setRecordingsOpen(false)} className="text-slate-400 hover:text-white">
+              <button onClick={() => setRecordingsOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1416,7 +2248,7 @@ export default function App() {
             <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
               {recordings.length === 0 ? (
                 <p className="text-xs text-slate-400 py-4">
-                  No sessions recorded yet. Press REC on the hardware deck to capture 48kHz audio.
+                  Belum ada rekaman. Tekan tombol REC pada konsol untuk merekam audio 48kHz.
                 </p>
               ) : (
                 recordings.map((rec) => {
@@ -1433,12 +2265,12 @@ export default function App() {
                       <div className="flex items-center justify-between gap-2">
                         <button
                           onClick={() => handleTogglePlayRecording(rec)}
-                          className={`p-1.5 rounded border ${
+                          className={`p-1.5 rounded border cursor-pointer ${
                             playing
                               ? 'bg-amber-500/20 border-amber-400 text-amber-300'
                               : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                           }`}
-                          title={playing ? 'Stop' : 'Play'}
+                          title={playing ? 'Hentikan' : 'Putar'}
                         >
                           {playing ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
                         </button>
@@ -1454,15 +2286,15 @@ export default function App() {
                           href={rec.blobUrl}
                           download={rec.name}
                           className="p-1.5 rounded bg-[#18202E] border border-[#2B374C] text-emerald-300 hover:border-emerald-400"
-                          title="Export WAV"
+                          title="Unduh WAV"
                         >
                           <Download className="w-3.5 h-3.5" />
                         </a>
 
                         <button
                           onClick={() => handleShareRecording(rec)}
-                          className="p-1.5 rounded bg-[#18202E] border border-[#2B374C] text-cyan-300 hover:border-cyan-400"
-                          title="Share"
+                          className="p-1.5 rounded bg-[#18202E] border border-[#2B374C] text-cyan-300 hover:border-cyan-400 cursor-pointer"
+                          title="Bagikan"
                         >
                           <Share2 className="w-3.5 h-3.5" />
                         </button>
@@ -1472,8 +2304,8 @@ export default function App() {
                             if (playing) handleStopPlayback();
                             setRecordings((prev) => prev.filter((x) => x.id !== rec.id));
                           }}
-                          className="p-1.5 rounded bg-[#26141A] border border-rose-500/40 text-rose-400 hover:bg-rose-500/20"
-                          title="Delete"
+                          className="p-1.5 rounded bg-[#26141A] border border-rose-500/40 text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                          title="Hapus"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1502,14 +2334,14 @@ export default function App() {
           <div className="hardware-chassis rounded-xl max-w-md w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-extrabold font-mono text-amber-300">
-                CUSTOMIZE OWNER / STUDIO NAME
+                UBAH NAMA PEMILIK / STUDIO
               </h2>
-              <button onClick={() => setRenameOpen(false)} className="text-slate-400 hover:text-white">
+              <button onClick={() => setRenameOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <p className="text-xs text-slate-400">
-              Updates the brushed-gold console nameplate and saves across sessions.
+              Memperbarui plat nama emas pada konsol dan tersimpan otomatis di browser.
             </p>
             <input
               type="text"
@@ -1526,23 +2358,23 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSaveOwnerName('Iis Ndu')}
-                className="px-3 py-1.5 rounded text-xs text-slate-300 hover:text-white"
+                className="px-3 py-1.5 rounded text-xs text-slate-300 hover:text-white cursor-pointer"
               >
                 Reset (Iis Ndu)
               </button>
               <button
                 type="button"
                 onClick={() => setRenameOpen(false)}
-                className="px-3 py-1.5 rounded text-xs text-slate-400 hover:text-slate-200"
+                className="px-3 py-1.5 rounded text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
               >
-                Cancel
+                Batal
               </button>
               <button
                 type="button"
                 onClick={() => handleSaveOwnerName(renameDraft)}
-                className="px-4 py-1.5 rounded bg-amber-400 text-slate-950 text-xs font-extrabold"
+                className="px-4 py-1.5 rounded bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
               >
-                Save Name
+                Simpan Nama
               </button>
             </div>
           </div>
@@ -1638,7 +2470,7 @@ function HardwareButton({
           ? `linear-gradient(180deg, ${ledColor}40 0%, ${ledColor}20 100%)`
           : 'linear-gradient(180deg, #283040 0%, #171C26 100%)',
       }}
-      className="px-2 py-1 rounded border flex flex-col items-center justify-center gap-1 transition-all active:scale-[0.98] disabled:opacity-50"
+      className="px-2 py-1 rounded border flex flex-col items-center justify-center gap-1 transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer"
     >
       <span
         style={{ backgroundColor: active ? ledColor : '#333D4F' }}
@@ -1700,7 +2532,7 @@ function RotaryKnob({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         className="relative w-10 h-10 flex items-center justify-center cursor-ns-resize touch-none"
-        title="Drag up/down to adjust"
+        title="Geser atas/bawah untuk mengatur"
       >
         <svg viewBox="0 0 40 40" className="w-10 h-10 -rotate-[225deg]">
           <circle
@@ -1739,17 +2571,21 @@ function RotaryKnob({
 function HardwareFader({
   label,
   norm,
-  readout,
+  pctReadout,
+  dbReadout,
   color,
   disabled,
   onChange,
+  onStep,
 }: {
   label: string;
   norm: number;
-  readout: string;
+  pctReadout: string;
+  dbReadout: string;
   color: string;
   disabled?: boolean;
   onChange: (nextNorm: number) => void;
+  onStep: (delta: -1 | 1) => void;
 }) {
   const clamped = Math.max(0, Math.min(1, norm));
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -1763,8 +2599,22 @@ function HardwareFader({
   };
 
   return (
-    <div className="flex-1 flex flex-col items-center gap-1 select-none">
-      <span style={{ color }} className="text-[9px] font-mono font-extrabold">{label}</span>
+    <div className="flex-1 flex flex-col items-center gap-1 select-none min-w-0">
+      <span style={{ color }} className="text-[10px] font-mono font-extrabold">
+        {label}
+      </span>
+
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onStep(1)}
+        aria-label={`Naikkan volume ${label}`}
+        title={`Naikkan ${label}`}
+        className="w-8 h-7 rounded bg-gradient-to-b from-[#293244] to-[#171D28] border border-[#3B4861] hover:border-cyan-400/70 text-slate-100 flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer"
+      >
+        <Plus className="w-3.5 h-3.5" />
+      </button>
+
       <div
         ref={trackRef}
         onPointerDown={(e) => {
@@ -1774,7 +2624,7 @@ function HardwareFader({
         onPointerMove={(e) => {
           if (e.buttons === 1) updateFromClientY(e.clientY);
         }}
-        className="flex-1 w-full relative flex justify-center cursor-ns-resize touch-none py-2"
+        className="flex-1 w-full relative flex justify-center cursor-ns-resize touch-none py-2 min-h-[175px]"
       >
         <div className="w-1.5 h-full rounded bg-[#05070A] border border-[#1E2634] relative overflow-hidden">
           <div
@@ -1789,7 +2639,22 @@ function HardwareFader({
           <span className="w-5 h-0.5 bg-white" />
         </div>
       </div>
-      <span className="text-[9px] font-mono font-bold text-slate-200">{readout}</span>
+
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onStep(-1)}
+        aria-label={`Turunkan volume ${label}`}
+        title={`Turunkan ${label}`}
+        className="w-8 h-7 rounded bg-gradient-to-b from-[#293244] to-[#171D28] border border-[#3B4861] hover:border-cyan-400/70 text-slate-100 flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer"
+      >
+        <Minus className="w-3.5 h-3.5" />
+      </button>
+
+      <div className="flex flex-col items-center leading-tight">
+        <span className="text-[10px] font-mono font-extrabold text-slate-100">{pctReadout}</span>
+        <span className="text-[8px] font-mono text-slate-400">{dbReadout}</span>
+      </div>
     </div>
   );
 }
@@ -1926,6 +2791,7 @@ function drawSpectrum(
   if (!ctx) return;
   const w = canvas.width;
   const h = canvas.height;
+  if (w <= 16 || h <= 16) return;
   ctx.clearRect(0, 0, w, h);
 
   const minDb = -84;
@@ -1943,9 +2809,8 @@ function drawSpectrum(
   });
 
   const n = snap.rawBands.length;
-  const stepX = w / (n - 1);
+  const stepX = w / Math.max(1, n - 1);
 
-  // Vertical glowing equalizer bars behind the FFT trace
   const barCount = 32;
   const slotW = w / barCount;
   const barW = Math.max(2, slotW * 0.6);
@@ -2011,7 +2876,7 @@ function drawSpectrum(
   for (let i = 0; i < n; i++) {
     const x = i * stepX;
     const val = fxEqEnabled ? snap.eqCurve[i] : 0;
-    const y = Math.max(6, Math.min(h - 6, eqZero - val * (h * 0.016)));
+    const y = Math.max(6, Math.min(Math.max(6, h - 6), eqZero - val * (h * 0.016)));
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }

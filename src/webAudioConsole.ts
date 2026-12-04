@@ -12,28 +12,51 @@ export interface ConsoleTelemetry {
   singingConfidence: number;
   activeReverbMix: number;
   activeDelayMix: number;
-  healthStatus: 'CRYSTAL CLEAR - OPTIMAL' | 'INPUT CLIPPING - LOWER SOUNDCARD MIC' | 'FEEDBACK SUPPRESSED';
+  healthStatus: 'OPTIMAL - SUARA JERNIH' | 'SINYAL TINGGI - TURUNKAN MIC' | 'FEEDBACK DITEKAN';
   rawBands: number[];
   procBands: number[];
   eqCurve: number[];
   notchFreqs: number[];
 }
 
+export interface BluetoothDeviceLike {
+  id: string;
+  name?: string;
+  gatt?: {
+    connected: boolean;
+    connect: () => Promise<{
+      disconnect: () => void;
+    }>;
+    disconnect: () => void;
+  };
+  addEventListener?: (type: string, listener: () => void) => void;
+  removeEventListener?: (type: string, listener: () => void) => void;
+}
+
+export type AudioContextWithSink = AudioContext & {
+  sinkId?: string;
+  setSinkId?: (sinkId: string) => Promise<void>;
+};
+
 export class WebConsoleAudioEngine {
   private ctx: AudioContext | null = null;
   private rawAnalyser: AnalyserNode | null = null;
   private procAnalyser: AnalyserNode | null = null;
+  private micTrimGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
   private soundboardGain: GainNode | null = null;
+  private vocalCutFilter: BiquadFilterNode | null = null;
+  private reverbConvolver: ConvolverNode | null = null;
+  private fxWetGain: GainNode | null = null;
   private micStream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
-  private demoOsc: OscillatorNode | null = null;
-  private demoGain: GainNode | null = null;
   private padBuffers: (AudioBuffer | null)[] = new Array(8).fill(null);
   private activePadSources: (AudioBufferSourceNode | null)[] = new Array(8).fill(null);
   private padLoopFlags: boolean[] = [false, false, false, false, false, true, false, false];
   private isLiveMic = false;
   private simPhase = 0;
+  private currentPitchSemitones = 0;
+  private currentBgmGain = 0.78;
 
   async ensureContext(): Promise<AudioContext> {
     if (!this.ctx) {
@@ -43,12 +66,34 @@ export class WebConsoleAudioEngine {
       this.procAnalyser = this.ctx.createAnalyser();
       this.procAnalyser.fftSize = 1024;
 
+      this.micTrimGain = this.ctx.createGain();
+      this.micTrimGain.gain.value = 1.0;
+      this.micTrimGain.connect(this.rawAnalyser);
+
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.9;
 
+      this.vocalCutFilter = this.ctx.createBiquadFilter();
+      this.vocalCutFilter.type = 'peaking';
+      this.vocalCutFilter.frequency.value = 1150;
+      this.vocalCutFilter.Q.value = 0.95;
+      this.vocalCutFilter.gain.value = 0;
+
       this.soundboardGain = this.ctx.createGain();
       this.soundboardGain.gain.value = 0.78;
-      this.soundboardGain.connect(this.masterGain);
+
+      this.reverbConvolver = this.ctx.createConvolver();
+      this.reverbConvolver.buffer = this.createImpulseResponse(1.65, 2.8);
+
+      this.fxWetGain = this.ctx.createGain();
+      this.fxWetGain.gain.value = 0.26;
+
+      this.soundboardGain.connect(this.vocalCutFilter);
+      this.vocalCutFilter.connect(this.masterGain);
+      this.vocalCutFilter.connect(this.reverbConvolver);
+      this.reverbConvolver.connect(this.fxWetGain);
+      this.fxWetGain.connect(this.masterGain);
+
       this.masterGain.connect(this.procAnalyser);
       this.procAnalyser.connect(this.ctx.destination);
 
@@ -58,6 +103,19 @@ export class WebConsoleAudioEngine {
       await this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  private createImpulseResponse(durationSec: number, decay: number): AudioBuffer {
+    const ctx = this.ctx!;
+    const length = Math.floor(ctx.sampleRate * durationSec);
+    const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < length; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay);
+      }
+    }
+    return impulse;
   }
 
   async toggleLiveMic(): Promise<boolean> {
@@ -81,22 +139,83 @@ export class WebConsoleAudioEngine {
     });
     this.micStream = stream;
     this.micSource = ctx.createMediaStreamSource(stream);
-    if (this.rawAnalyser) {
+    if (this.micTrimGain) {
+      this.micSource.connect(this.micTrimGain);
+    } else if (this.rawAnalyser) {
       this.micSource.connect(this.rawAnalyser);
     }
     this.isLiveMic = true;
     return true;
   }
 
+  setMicTrimDb(db: number) {
+    if (this.micTrimGain && this.ctx) {
+      const linear = Math.pow(10, Math.max(-24, Math.min(12, db)) / 20);
+      this.micTrimGain.gain.setTargetAtTime(linear, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  setFxMix(mix: number) {
+    if (this.fxWetGain && this.ctx) {
+      const wet = Math.max(0, Math.min(0.85, mix));
+      this.fxWetGain.gain.setTargetAtTime(wet, this.ctx.currentTime, 0.02);
+    }
+  }
+
   setMasterGain(gain: number) {
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.02);
+      this.masterGain.gain.setTargetAtTime(Math.max(0, gain), this.ctx.currentTime, 0.02);
     }
   }
 
   setSoundboardGain(gain: number) {
+    this.currentBgmGain = Math.max(0, gain);
     if (this.soundboardGain && this.ctx) {
-      this.soundboardGain.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.02);
+      this.soundboardGain.gain.setTargetAtTime(this.currentBgmGain, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  setKaraokeVocalCut(enabled: boolean) {
+    if (this.vocalCutFilter && this.ctx) {
+      this.vocalCutFilter.gain.setTargetAtTime(enabled ? -13.5 : 0, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  setKaraokePitchSemitones(semitones: number) {
+    this.currentPitchSemitones = Math.max(-6, Math.min(6, semitones));
+    const rate = Math.pow(2, this.currentPitchSemitones / 12);
+    this.activePadSources.forEach((src) => {
+      if (src && this.ctx) {
+        src.playbackRate.setTargetAtTime(rate, this.ctx.currentTime, 0.02);
+      }
+    });
+  }
+
+  supportsAudioSinkSelection(): boolean {
+    if (typeof AudioContext === 'undefined') return false;
+    return 'setSinkId' in AudioContext.prototype;
+  }
+
+  async listAudioOutputs(): Promise<MediaDeviceInfo[]> {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return devices.filter((d) => d.kind === 'audiooutput');
+  }
+
+  async setAudioOutputSink(deviceId: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const ctx = (await this.ensureContext()) as AudioContextWithSink;
+      if (typeof ctx.setSinkId !== 'function') {
+        return {
+          ok: false,
+          error: 'Browser belum mendukung setSinkId. Atur output speaker lewat Pengaturan Bluetooth perangkat.',
+        };
+      }
+      await ctx.setSinkId(deviceId);
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memindahkan output audio';
+      return { ok: false, error: msg };
     }
   }
 
@@ -137,6 +256,7 @@ export class WebConsoleAudioEngine {
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.loop = this.padLoopFlags[idx];
+    src.playbackRate.value = Math.pow(2, this.currentPitchSemitones / 12);
     src.connect(this.soundboardGain);
     src.onended = () => {
       if (this.activePadSources[idx] === src) {
@@ -151,6 +271,7 @@ export class WebConsoleAudioEngine {
   fadeOutAllPads() {
     if (!this.ctx || !this.soundboardGain) return;
     const now = this.ctx.currentTime;
+    const targetRestore = this.currentBgmGain || 0.78;
     const curGain = this.soundboardGain.gain.value;
     this.soundboardGain.gain.setValueAtTime(curGain, now);
     this.soundboardGain.gain.linearRampToValueAtTime(0.001, now + 0.5);
@@ -166,7 +287,7 @@ export class WebConsoleAudioEngine {
         }
       });
       if (this.ctx && this.soundboardGain) {
-        this.soundboardGain.gain.setValueAtTime(curGain || 0.78, this.ctx.currentTime);
+        this.soundboardGain.gain.setValueAtTime(targetRestore, this.ctx.currentTime);
       }
     }, 520);
   }
@@ -249,6 +370,11 @@ export class WebConsoleAudioEngine {
     hpfHz: number;
     reverbMix: number;
     delayMix: number;
+    micTrimDb: number;
+    bgmGain: number;
+    masterGain: number;
+    karaokePlaying: boolean;
+    karaokeVocalCut: boolean;
     simMode: 'singing' | 'speech' | 'feedback';
   }): ConsoleTelemetry {
     if (!params.enginePowerOn) {
@@ -266,7 +392,7 @@ export class WebConsoleAudioEngine {
         singingConfidence: 0,
         activeReverbMix: 0,
         activeDelayMix: 0,
-        healthStatus: 'CRYSTAL CLEAR - OPTIMAL',
+        healthStatus: 'OPTIMAL - SUARA JERNIH',
         rawBands: new Array(64).fill(-84),
         procBands: new Array(64).fill(-84),
         eqCurve: new Array(64).fill(0),
@@ -285,23 +411,46 @@ export class WebConsoleAudioEngine {
       this.rawAnalyser.getByteFrequencyData(liveBins);
     }
 
+    let procBins: Uint8Array<ArrayBuffer> | null = null;
+    if (this.getPlayingMask() !== 0 && this.procAnalyser) {
+      procBins = new Uint8Array(new ArrayBuffer(this.procAnalyser.frequencyBinCount));
+      this.procAnalyser.getByteFrequencyData(procBins);
+    }
+
     const eqCenters = [110, 290, 650, 1800, 3200, 10500];
     const autoEqDb = params.autopilot
       ? [0.6, -3.1, -0.8, 0.9, 2.4, 1.9]
       : params.eqDb;
 
-    let maxInDb = -74;
-    let maxOutDb = -74;
+    const micTrimFactor = params.micTrimDb * 0.72;
+    const bgmNorm = Math.max(0, Math.min(1.25, params.bgmGain)) / 1.25;
+    const bgmDbOffset = bgmNorm <= 0.01 ? -40 : 20 * Math.log10(bgmNorm);
+    const masterNorm = Math.max(0, Math.min(1.35, params.masterGain)) / 0.9;
+    const masterDbOffset = masterNorm <= 0.01 ? -46 : 20 * Math.log10(masterNorm);
+
+    const singingConf = params.simMode === 'singing' ? 0.88 : params.simMode === 'speech' ? 0.16 : 0.74;
+    const revMix = !params.fxEqEnabled
+      ? 0
+      : params.autopilot
+        ? (singingConf > 0.5 ? Math.max(params.reverbMix, 0.24) : 0.04)
+        : params.reverbMix;
+
+    const fxDensityBoost = params.fxEqEnabled ? revMix * 4.5 : 0;
+
+    let maxInDb = -84;
+    let maxOutDb = -84;
 
     for (let i = 0; i < 64; i++) {
       const freq = 20 * Math.pow(1000, i / 63);
-      // Compute smooth EQ curve (flat when FX/EQ bypassed)
       let eqVal = freq < params.hpfHz ? -12 * Math.log2(params.hpfHz / freq) : 0;
       if (params.fxEqEnabled) {
         for (let b = 0; b < 6; b++) {
           const oct = Math.log2(freq / eqCenters[b]);
           eqVal += autoEqDb[b] * Math.exp(-(oct * oct) / 0.45);
         }
+      }
+      if (params.karaokeVocalCut && freq >= 350 && freq <= 3400) {
+        eqVal -= 7.5 * Math.exp(-Math.pow(Math.log2(freq / 1150), 2) / 0.9);
       }
       if (params.simMode === 'feedback' && Math.abs(freq - 1840) < 180) {
         eqVal -= 12 * Math.exp(-Math.pow((freq - 1840) / 70, 2));
@@ -311,39 +460,53 @@ export class WebConsoleAudioEngine {
       let rawDb = -78;
       if (liveBins) {
         const binIdx = Math.min(liveBins.length - 1, Math.floor((freq / 24000) * liveBins.length));
-        rawDb = -84 + (liveBins[binIdx] / 255) * 76;
+        rawDb = -84 + (liveBins[binIdx] / 255) * 76 + micTrimFactor * 0.45;
       } else {
-        // Synthesize realistic vocal harmonic contour
         const f0 = params.simMode === 'singing' ? 220 : 145;
-        const vocalBody = Math.exp(-Math.pow(Math.log2(freq / (f0 * 1.6)), 2) / 1.4) * 34;
+        const vocalBody = Math.exp(-Math.pow(Math.log2(freq / (f0 * 1.6)), 2) / 1.4) * 33;
         const mudBump = Math.exp(-Math.pow(Math.log2(freq / 290), 2) / 0.35) * 14;
         const shimmer = Math.sin(this.simPhase * 1.4 + i * 0.42) * 4.5 + Math.cos(this.simPhase * 0.7 + i * 0.2) * 3;
         const fbSpike = params.simMode === 'feedback' ? Math.exp(-Math.pow((freq - 1840) / 55, 2)) * 42 : 0;
-        rawDb = -68 + vocalBody + mudBump + shimmer + fbSpike;
+        rawDb = -68 + vocalBody + mudBump + shimmer + fbSpike + micTrimFactor;
       }
 
       rawBands[i] = Math.max(-84, Math.min(0, rawDb));
-      const procDb = params.vocalMute ? -84 : rawBands[i] + eqCurve[i] * 0.85;
-      procBands[i] = Math.max(-84, Math.min(-0.5, procDb));
+
+      let bgmEnergyDb = -84;
+      if (procBins) {
+        const binIdx = Math.min(procBins.length - 1, Math.floor((freq / 24000) * procBins.length));
+        bgmEnergyDb = -84 + (procBins[binIdx] / 255) * 76;
+      } else if (params.karaokePlaying && bgmNorm > 0.02) {
+        const bassHit = Math.exp(-Math.pow(Math.log2(freq / 78), 2) / 0.9) * (28 + 9 * Math.sin(this.simPhase * 2.4));
+        const instrBed = Math.exp(-Math.pow(Math.log2(freq / 950), 2) / 2.8) * (24 + 5 * Math.cos(this.simPhase * 1.3 + i * 0.25));
+        const vocalNotch = params.karaokeVocalCut ? -10 * Math.exp(-Math.pow(Math.log2(freq / 1250), 2) / 0.7) : 0;
+        bgmEnergyDb = -52 + bassHit + instrBed + vocalNotch + bgmDbOffset;
+      }
+
+      const vocalProcessedDb = params.vocalMute ? -84 : rawBands[i] + eqCurve[i] * 0.85 + fxDensityBoost;
+      const combinedPreMaster = Math.max(vocalProcessedDb, bgmEnergyDb);
+      const procDb = combinedPreMaster + masterDbOffset;
+      procBands[i] = Math.max(-84, Math.min(-0.3, procDb));
 
       if (rawBands[i] > maxInDb) maxInDb = rawBands[i];
       if (procBands[i] > maxOutDb) maxOutDb = procBands[i];
     }
 
-    const singingConf = params.simMode === 'singing' ? 0.88 : params.simMode === 'speech' ? 0.16 : 0.74;
-    const revMix = !params.fxEqEnabled
-      ? 0
-      : params.autopilot
-        ? (singingConf > 0.5 ? 0.28 : 0.025)
-        : params.reverbMix;
+    const activeOutputPresent = !params.vocalMute || params.karaokePlaying || this.getPlayingMask() !== 0;
+    const effectiveShortLufs = activeOutputPresent
+      ? Math.max(-70, Math.min(-4, -14.2 + Math.sin(this.simPhase * 0.5) * 0.6 + masterDbOffset * 0.75 + (params.karaokePlaying ? bgmNorm * 1.8 : 0) + (params.vocalMute ? bgmDbOffset * 0.4 : micTrimFactor * 0.25)))
+      : -70;
+    const effectiveIntegLufs = activeOutputPresent
+      ? Math.max(-70, Math.min(-5, -14.0 + masterDbOffset * 0.72 + (params.karaokePlaying ? bgmNorm * 1.4 : 0)))
+      : -70;
 
     return {
-      inputPeakDbfs: maxInDb,
-      outputPeakDbfs: params.vocalMute ? -90 : maxOutDb,
-      compGrDb: params.vocalMute ? 0 : -3.4 - Math.abs(Math.sin(this.simPhase)) * 2.1,
+      inputPeakDbfs: params.vocalMute ? -84 : maxInDb,
+      outputPeakDbfs: activeOutputPresent && masterNorm > 0.01 ? maxOutDb : -90,
+      compGrDb: params.vocalMute ? 0 : -3.4 - Math.abs(Math.sin(this.simPhase)) * 2.1 - Math.max(0, params.micTrimDb * 0.22),
       deEsserGrDb: params.vocalMute ? 0 : -1.8 - Math.abs(Math.cos(this.simPhase * 1.7)) * 2.4,
-      shortLufs: params.vocalMute ? -70 : -14.2 + Math.sin(this.simPhase * 0.5) * 0.6,
-      integratedLufs: params.vocalMute ? -70 : -14.0,
+      shortLufs: effectiveShortLufs,
+      integratedLufs: effectiveIntegLufs,
       agcGainDb: params.autopilot ? 2.8 : 0,
       gateThresholdDb: -52,
       hpfHz: params.autopilot ? 92 : params.hpfHz,
@@ -356,10 +519,10 @@ export class WebConsoleAudioEngine {
           ? (singingConf > 0.5 ? 0.11 : 0.01)
           : params.delayMix,
       healthStatus: params.simMode === 'feedback'
-        ? 'FEEDBACK SUPPRESSED'
+        ? 'FEEDBACK DITEKAN'
         : maxInDb > -1.5
-          ? 'INPUT CLIPPING - LOWER SOUNDCARD MIC'
-          : 'CRYSTAL CLEAR - OPTIMAL',
+          ? 'SINYAL TINGGI - TURUNKAN MIC'
+          : 'OPTIMAL - SUARA JERNIH',
       rawBands,
       procBands,
       eqCurve,
@@ -369,8 +532,6 @@ export class WebConsoleAudioEngine {
 
   dispose() {
     this.micStream?.getTracks().forEach((t) => t.stop());
-    this.demoOsc?.stop();
-    this.demoGain?.disconnect();
     this.ctx?.close();
     this.ctx = null;
   }
