@@ -43,6 +43,12 @@ export class WebConsoleAudioEngine {
   private rawAnalyser: AnalyserNode | null = null;
   private procAnalyser: AnalyserNode | null = null;
   private micTrimGain: GainNode | null = null;
+  private micHpfFilter: BiquadFilterNode | null = null;
+  private micPresenceFilter: BiquadFilterNode | null = null;
+  private micCompressor: DynamicsCompressorNode | null = null;
+  private micMonitorGain: GainNode | null = null;
+  private micMonitorMasterGain: GainNode | null = null;
+  private micFxSendGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
   private soundboardGain: GainNode | null = null;
   private vocalCutFilter: BiquadFilterNode | null = null;
@@ -54,6 +60,14 @@ export class WebConsoleAudioEngine {
   private activePadSources: (AudioBufferSourceNode | null)[] = new Array(8).fill(null);
   private padLoopFlags: boolean[] = [false, false, false, false, false, true, false, false];
   private isLiveMic = false;
+  private micMonitorEnabled = false;
+  private micMonitorLevel = 0.85;
+  private micMonitorConnected = false;
+  private currentMasterGainVal = 0.9;
+  private currentFxMixVal = 0.26;
+  private currentFxEnabled = true;
+  private currentVocalMuted = false;
+  private currentPowerOn = true;
   private simPhase = 0;
   private currentPitchSemitones = 0;
   private currentBgmGain = 0.78;
@@ -70,8 +84,39 @@ export class WebConsoleAudioEngine {
       this.micTrimGain.gain.value = 1.0;
       this.micTrimGain.connect(this.rawAnalyser);
 
+      // Processed Microphone Monitor DSP Chain (HPF -> Presence EQ -> Compressor -> Monitor Gain)
+      this.micHpfFilter = this.ctx.createBiquadFilter();
+      this.micHpfFilter.type = 'highpass';
+      this.micHpfFilter.frequency.value = 92;
+
+      this.micPresenceFilter = this.ctx.createBiquadFilter();
+      this.micPresenceFilter.type = 'peaking';
+      this.micPresenceFilter.frequency.value = 3200;
+      this.micPresenceFilter.Q.value = 1.0;
+      this.micPresenceFilter.gain.value = 2.4;
+
+      this.micCompressor = this.ctx.createDynamicsCompressor();
+      this.micCompressor.threshold.value = -22;
+      this.micCompressor.knee.value = 16;
+      this.micCompressor.ratio.value = 3.5;
+      this.micCompressor.attack.value = 0.004;
+      this.micCompressor.release.value = 0.14;
+
+      this.micMonitorGain = this.ctx.createGain();
+      this.micMonitorGain.gain.value = 0; // Default OFF for safety
+
+      this.micMonitorMasterGain = this.ctx.createGain();
+      this.micMonitorMasterGain.gain.value = this.currentMasterGainVal;
+
+      this.micFxSendGain = this.ctx.createGain();
+      this.micFxSendGain.gain.value = 0;
+
+      this.micTrimGain.connect(this.micHpfFilter);
+      this.micHpfFilter.connect(this.micPresenceFilter);
+      this.micPresenceFilter.connect(this.micCompressor);
+
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.9;
+      this.masterGain.gain.value = this.currentMasterGainVal;
 
       this.vocalCutFilter = this.ctx.createBiquadFilter();
       this.vocalCutFilter.type = 'peaking';
@@ -80,7 +125,7 @@ export class WebConsoleAudioEngine {
       this.vocalCutFilter.gain.value = 0;
 
       this.soundboardGain = this.ctx.createGain();
-      this.soundboardGain.gain.value = 0.78;
+      this.soundboardGain.gain.value = this.currentBgmGain;
 
       this.reverbConvolver = this.ctx.createConvolver();
       this.reverbConvolver.buffer = this.createImpulseResponse(1.65, 2.8);
@@ -95,8 +140,11 @@ export class WebConsoleAudioEngine {
       this.fxWetGain.connect(this.masterGain);
 
       this.masterGain.connect(this.procAnalyser);
+      this.micMonitorGain.connect(this.micMonitorMasterGain);
+      this.micMonitorMasterGain.connect(this.procAnalyser);
       this.procAnalyser.connect(this.ctx.destination);
 
+      this.syncMicMonitorRouting();
       this.generateDefaultPadBuffers();
     }
     if (this.ctx.state === 'suspended') {
@@ -148,6 +196,100 @@ export class WebConsoleAudioEngine {
     return true;
   }
 
+  async ensureLiveMic(): Promise<boolean> {
+    if (this.isLiveMic) return true;
+    const ctx = await this.ensureContext();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        sampleRate: 48000,
+      },
+    });
+    this.micStream = stream;
+    this.micSource = ctx.createMediaStreamSource(stream);
+    if (this.micTrimGain) {
+      this.micSource.connect(this.micTrimGain);
+    } else if (this.rawAnalyser) {
+      this.micSource.connect(this.rawAnalyser);
+    }
+    this.isLiveMic = true;
+    this.syncMicMonitorRouting();
+    return true;
+  }
+
+  private syncMicMonitorRouting() {
+    if (!this.ctx || !this.micCompressor || !this.micMonitorGain || !this.micFxSendGain || !this.reverbConvolver) {
+      return;
+    }
+    const shouldRoute = this.micMonitorEnabled && this.currentPowerOn && !this.currentVocalMuted;
+    const now = this.ctx.currentTime;
+
+    if (shouldRoute) {
+      if (!this.micMonitorConnected) {
+        this.micCompressor.connect(this.micMonitorGain);
+        this.micCompressor.connect(this.micFxSendGain);
+        this.micFxSendGain.connect(this.reverbConvolver);
+        this.micMonitorConnected = true;
+      }
+      this.micMonitorGain.gain.setTargetAtTime(this.micMonitorLevel, now, 0.02);
+      const fxSend = this.currentFxEnabled ? Math.min(0.9, this.currentFxMixVal * 1.15) * this.micMonitorLevel : 0;
+      this.micFxSendGain.gain.setTargetAtTime(fxSend, now, 0.02);
+    } else {
+      this.micMonitorGain.gain.setTargetAtTime(0, now, 0.015);
+      this.micFxSendGain.gain.setTargetAtTime(0, now, 0.015);
+      if (this.micMonitorConnected) {
+        try {
+          this.micCompressor.disconnect(this.micMonitorGain);
+          this.micCompressor.disconnect(this.micFxSendGain);
+          this.micFxSendGain.disconnect(this.reverbConvolver);
+        } catch {
+          // ignore already disconnected nodes
+        }
+        this.micMonitorConnected = false;
+      }
+    }
+  }
+
+  async setMicMonitor(enabled: boolean, level?: number): Promise<{ active: boolean; micConnected: boolean }> {
+    this.micMonitorEnabled = enabled;
+    if (typeof level === 'number') {
+      this.micMonitorLevel = Math.max(0, Math.min(1.5, level));
+    }
+    if (enabled) {
+      await this.ensureLiveMic();
+    } else if (this.ctx) {
+      this.syncMicMonitorRouting();
+    }
+    this.syncMicMonitorRouting();
+    return { active: this.micMonitorEnabled, micConnected: this.isLiveMic };
+  }
+
+  setMicMonitorLevel(level: number) {
+    this.micMonitorLevel = Math.max(0, Math.min(1.5, level));
+    this.syncMicMonitorRouting();
+  }
+
+  setMicProcessingState(opts: { hpfHz?: number; fxEnabled?: boolean; vocalMuted?: boolean; powerOn?: boolean }) {
+    if (typeof opts.hpfHz === 'number' && this.micHpfFilter && this.ctx) {
+      this.micHpfFilter.frequency.setTargetAtTime(Math.max(40, Math.min(200, opts.hpfHz)), this.ctx.currentTime, 0.02);
+    }
+    if (typeof opts.fxEnabled === 'boolean') {
+      this.currentFxEnabled = opts.fxEnabled;
+      if (this.micPresenceFilter && this.ctx) {
+        this.micPresenceFilter.gain.setTargetAtTime(opts.fxEnabled ? 2.4 : 0, this.ctx.currentTime, 0.02);
+      }
+    }
+    if (typeof opts.vocalMuted === 'boolean') {
+      this.currentVocalMuted = opts.vocalMuted;
+    }
+    if (typeof opts.powerOn === 'boolean') {
+      this.currentPowerOn = opts.powerOn;
+    }
+    this.syncMicMonitorRouting();
+  }
+
   setMicTrimDb(db: number) {
     if (this.micTrimGain && this.ctx) {
       const linear = Math.pow(10, Math.max(-24, Math.min(12, db)) / 20);
@@ -156,15 +298,20 @@ export class WebConsoleAudioEngine {
   }
 
   setFxMix(mix: number) {
+    this.currentFxMixVal = Math.max(0, Math.min(0.85, mix));
     if (this.fxWetGain && this.ctx) {
-      const wet = Math.max(0, Math.min(0.85, mix));
-      this.fxWetGain.gain.setTargetAtTime(wet, this.ctx.currentTime, 0.02);
+      this.fxWetGain.gain.setTargetAtTime(this.currentFxMixVal, this.ctx.currentTime, 0.02);
     }
+    this.syncMicMonitorRouting();
   }
 
   setMasterGain(gain: number) {
+    this.currentMasterGainVal = Math.max(0, gain);
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(Math.max(0, gain), this.ctx.currentTime, 0.02);
+      this.masterGain.gain.setTargetAtTime(this.currentMasterGainVal, this.ctx.currentTime, 0.02);
+    }
+    if (this.micMonitorMasterGain && this.ctx) {
+      this.micMonitorMasterGain.gain.setTargetAtTime(this.currentMasterGainVal, this.ctx.currentTime, 0.02);
     }
   }
 

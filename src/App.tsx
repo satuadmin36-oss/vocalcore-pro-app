@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Headphones,
   HelpCircle,
   Maximize2,
   Mic,
@@ -228,6 +229,8 @@ export default function App() {
   const [doubler, setDoubler] = useState(true);
   const [controlsLocked, setControlsLocked] = useState(false);
   const [liveMicActive, setLiveMicActive] = useState(false);
+  const [micMonitorOn, setMicMonitorOn] = useState(false);
+  const [micMonitorLevel, setMicMonitorLevel] = useState(0.85);
   const [simMode, setSimMode] = useState<'singing' | 'speech' | 'feedback'>('singing');
   const [activePresetName, setActivePresetName] = useState(PRESETS[0].name);
   const [eqDb, setEqDb] = useState<number[]>(PRESETS[0].eqDb);
@@ -443,6 +446,21 @@ export default function App() {
     engine.setKaraokePitchSemitones(karaokeKeySemitones);
   }, [karaokeKeySemitones]);
 
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setMicProcessingState({
+      hpfHz: autopilot ? telemetry.hpfHz : hpfHz,
+      fxEnabled: fxEqEnabled,
+      vocalMuted: vocalMute || playingRecId !== null,
+      powerOn: enginePowerOn,
+    });
+  }, [autopilot, hpfHz, telemetry.hpfHz, fxEqEnabled, vocalMute, playingRecId, enginePowerOn]);
+
+  useEffect(() => {
+    engineRef.current?.setMicMonitorLevel(micMonitorLevel);
+  }, [micMonitorLevel]);
+
   // Sync BGM + Master faders to YouTube Karaoke player volume
   const effectiveBgmVolumePct = Math.round(
     Math.max(0, Math.min(100, (sbMasterGain / 1.25) * 100 * Math.min(1.15, masterGain / 0.9)))
@@ -606,9 +624,35 @@ export default function App() {
     try {
       const next = await engineRef.current.toggleLiveMic();
       setLiveMicActive(next);
+      if (!next && micMonitorOn) {
+        await engineRef.current.setMicMonitor(false);
+        setMicMonitorOn(false);
+      }
       pushAction(next ? 'Mikrofon Langsung Tersambung (48kHz)' : 'Beralih ke Simulator Vokal Studio');
     } catch {
       pushAction('Izin mikrofon ditolak; memakai simulator sinyal');
+    }
+  };
+
+  const handleToggleMicMonitor = async () => {
+    const engine = engineRef.current;
+    if (!engine || controlsLocked) return;
+    const next = !micMonitorOn;
+    if (!next) {
+      await engine.setMicMonitor(false);
+      setMicMonitorOn(false);
+      pushAction('MONITOR MIC: OFF (Output Headset Terputus · Meter VU Tetap Aktif)');
+      return;
+    }
+    try {
+      const res = await engine.setMicMonitor(true, micMonitorLevel);
+      setLiveMicActive(res.micConnected);
+      setMicMonitorOn(true);
+      pushAction(`MONITOR MIC: ON -> Headset (${Math.round(micMonitorLevel * 100)}%)`);
+    } catch {
+      await engine.setMicMonitor(false);
+      setMicMonitorOn(false);
+      pushAction('Gagal mengaktifkan Monitor Mic: izin mikrofon diperlukan');
     }
   };
 
@@ -1116,6 +1160,21 @@ export default function App() {
             >
               · {btHeaderLabel}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleMicMonitor}
+            disabled={controlsLocked}
+            title="Salurkan suara mic terproses langsung ke headset kabel (default OFF)"
+            className={`px-3 py-1.5 rounded-md text-xs font-extrabold whitespace-nowrap shrink-0 border transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+              micMonitorOn
+                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.25)]'
+                : 'bg-[#151B26] border-[#253042] text-slate-300 hover:border-cyan-400/60'
+            }`}
+          >
+            <Headphones className="w-3.5 h-3.5" />
+            <span>MONITOR MIC: {micMonitorOn ? 'ON' : 'OFF'}</span>
           </button>
 
           <button
@@ -1846,13 +1905,57 @@ export default function App() {
               </div>
             </div>
 
-            {/* BAY 2 (2 cols): 4 Physical 3D Vertical Channel Faders + Responsive (+/-) Volume Step Buttons */}
-            <div className="lg:col-span-2 hardware-chassis rounded-lg p-2.5 flex flex-col relative">
+            {/* BAY 2 (2 cols): 4 Physical 3D Vertical Channel Faders + MONITOR MIC Switch & Level */}
+            <div className="lg:col-span-2 hardware-chassis rounded-lg p-2.5 flex flex-col gap-2 relative">
               <RackScrews />
-              <div className="text-[10px] font-mono font-extrabold text-center text-slate-300 tracking-wider mb-1.5">
+              <div className="text-[10px] font-mono font-extrabold text-center text-slate-300 tracking-wider">
                 FADERS VOLUME
               </div>
-              <div className="flex-1 flex items-stretch gap-1 min-h-[380px]">
+
+              {/* MONITOR MIC Toggle + Level Control (Independent from BGM) */}
+              <div className="oled-bezel rounded-md p-2 flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  disabled={controlsLocked}
+                  onClick={handleToggleMicMonitor}
+                  className={`w-full min-h-[36px] px-2 py-1.5 rounded border text-[11px] font-mono font-extrabold flex items-center justify-between gap-1.5 cursor-pointer transition-all disabled:opacity-50 ${
+                    micMonitorOn
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                      : 'bg-[#111723] border-[#29364C] text-slate-300 hover:border-cyan-400/60'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Headphones className="w-3.5 h-3.5" />
+                    <span>MONITOR MIC</span>
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-black ${
+                      micMonitorOn ? 'bg-emerald-400 text-slate-950' : 'bg-[#1D2738] text-slate-400'
+                    }`}
+                  >
+                    {micMonitorOn ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <div className="flex items-center gap-1.5 text-[9px] font-mono">
+                  <span className="text-slate-400 shrink-0">HEADSET</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1.5}
+                    step={0.05}
+                    value={micMonitorLevel}
+                    disabled={controlsLocked}
+                    onChange={(e) => setMicMonitorLevel(parseFloat(e.target.value))}
+                    aria-label="Level Volume Monitor Mic Headset"
+                    className="flex-1 min-w-0"
+                  />
+                  <span className="text-cyan-300 font-bold w-8 text-right">
+                    {Math.round(micMonitorLevel * 100)}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex-1 flex items-stretch gap-1 min-h-[330px]">
                 <div className="flex flex-col justify-between py-12 text-[9px] font-mono text-slate-500 text-right pr-0.5 select-none">
                   {FADER_DB_SCALE.map((m) => (
                     <span key={m} className={m === '0' ? 'text-cyan-300 font-bold' : ''}>
