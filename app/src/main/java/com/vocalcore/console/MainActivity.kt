@@ -1,0 +1,129 @@
+package com.vocalcore.console
+
+import android.Manifest
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.vocalcore.console.ui.ConsoleScreen
+import com.vocalcore.console.ui.theme.ConsoleColors
+import com.vocalcore.console.ui.theme.VocalCoreConsoleTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: ConsoleViewModel by viewModels()
+    private var pendingPadImportIndex: Int = -1
+    private var micGranted by mutableStateOf(false)
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        micGranted = granted
+        if (granted) {
+            viewModel.onMicPermissionGranted()
+        }
+    }
+
+    private val importAudioLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && pendingPadImportIndex >= 0) {
+            viewModel.importPadAudio(pendingPadImportIndex, uri)
+        }
+        pendingPadImportIndex = -1
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Dedicated hardware console safeguards: Permanent Landscape + Keep Screen Awake + Immersive Full-Screen
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        enableImmersiveFullscreen()
+
+        micGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (micGranted) {
+            viewModel.onMicPermissionGranted()
+        } else {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+
+        setContent {
+            VocalCoreConsoleTheme {
+                if (micGranted) {
+                    ConsoleScreen(
+                        viewModel = viewModel,
+                        onRequestImportPadAudio = { padIdx ->
+                            pendingPadImportIndex = padIdx
+                            importAudioLauncher.launch(arrayOf("audio/*"))
+                        }
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(ConsoleColors.ChassisBg)
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "VocalCore Pro requires Microphone / USB OTG Audio permission to engage the 48kHz Oboe DSP Engine.",
+                            color = ConsoleColors.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Button(
+                            onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                            modifier = Modifier.padding(top = 16.dp)
+                        ) {
+                            Text("Grant Audio Permission & Launch Autopilot")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            enableImmersiveFullscreen()
+        }
+    }
+
+    private fun enableImmersiveFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+}

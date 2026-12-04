@@ -1,0 +1,6 @@
+{
+  "name": "VocalCore Pro Studio Console",
+  "description": "Dedicated Android landscape digital vocal and broadcast mixer console built in Kotlin, Jetpack Compose, and C++ (Google Oboe NDK) for USB OTG live karaoke soundcards.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
