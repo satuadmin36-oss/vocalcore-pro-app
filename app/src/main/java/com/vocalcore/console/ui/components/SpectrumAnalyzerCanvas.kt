@@ -112,6 +112,7 @@ fun SpectrumAnalyzerCanvas(
             Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp)) {
                 val w = size.width
                 val h = size.height
+                if (w <= 16f || h <= 16f) return@Canvas
                 val minDb = -84f
                 val maxDb = 6f
                 val dbRange = maxDb - minDb
@@ -208,10 +209,11 @@ fun SpectrumAnalyzerCanvas(
                     // 3. Active 6-Band EQ + HPF + Notch Overlay Curve (centered around 0dB -> mid height)
                     val eqZeroY = h * 0.42f
                     val eqScalePx = h * 0.016f
+                    val maxEqY = (h - 4f).coerceAtLeast(4f)
                     val eqPath = Path()
                     for (i in 0 until bands) {
                         val x = i * stepX
-                        val y = (eqZeroY - telemetry.eqCurveBands[i] * eqScalePx).coerceIn(4f, h - 4f)
+                        val y = (eqZeroY - telemetry.eqCurveBands[i] * eqScalePx).coerceIn(4f, maxEqY)
                         if (i == 0) eqPath.moveTo(x, y) else eqPath.lineTo(x, y)
                     }
                     drawLine(

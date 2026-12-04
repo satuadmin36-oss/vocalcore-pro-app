@@ -153,16 +153,19 @@ private fun VerticalMeterBar(
                 .weight(1f)
                 .width(14.dp)
         ) {
+            if (size.width <= 4f || size.height <= 4f) return@Canvas
+            val padX = 1.dp.toPx()
+            val barW = (size.width - padX * 2f).coerceAtLeast(1f)
             drawRoundRect(
                 color = ConsoleColors.ChassisBg,
                 cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
             )
-            val fillH = size.height * normalized
-            val topY = if (topDown) 0f else (size.height - fillH)
+            val fillH = (size.height * normalized).coerceIn(0f, size.height)
+            val topY = if (topDown) 0f else (size.height - fillH).coerceAtLeast(0f)
             drawRoundRect(
                 color = barColor,
-                topLeft = Offset(1.dp.toPx(), topY),
-                size = Size(size.width - 2.dp.toPx(), fillH),
+                topLeft = Offset(padX, topY),
+                size = Size(barW, fillH),
                 cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
             )
         }
@@ -207,27 +210,30 @@ private fun VerticalLufsMeterBar(
                 .weight(1f)
                 .width(18.dp)
         ) {
+            if (size.width <= 6f || size.height <= 6f) return@Canvas
+            val padX = 2.dp.toPx()
+            val barW = (size.width - padX * 2f).coerceAtLeast(1f)
             drawRoundRect(
                 color = ConsoleColors.ChassisBg,
                 cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
             )
             // Highlight -14 LUFS sweet spot zone (-16 to -12)
-            val sweetTop = size.height * (1f - normTargetHigh)
-            val sweetBot = size.height * (1f - normTargetLow)
+            val sweetTop = (size.height * (1f - normTargetHigh)).coerceIn(0f, size.height)
+            val sweetBot = (size.height * (1f - normTargetLow)).coerceIn(sweetTop, size.height)
             drawRect(
                 color = ConsoleColors.EmeraldOptimal.copy(alpha = 0.25f),
                 topLeft = Offset(0f, sweetTop),
-                size = Size(size.width, sweetBot - sweetTop)
+                size = Size(size.width, (sweetBot - sweetTop).coerceAtLeast(0f))
             )
-            val fillH = size.height * normShort
+            val fillH = (size.height * normShort).coerceIn(0f, size.height)
             drawRoundRect(
                 color = if (inSweetSpot) ConsoleColors.EmeraldOptimal else ConsoleColors.CyanBright,
-                topLeft = Offset(2.dp.toPx(), size.height - fillH),
-                size = Size(size.width - 4.dp.toPx(), fillH),
+                topLeft = Offset(padX, (size.height - fillH).coerceAtLeast(0f)),
+                size = Size(barW, fillH),
                 cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
             )
             // -14 LUFS target hairline
-            val targetY = size.height * (1f - ((-14f + 42f) / 42f))
+            val targetY = (size.height * (1f - ((-14f + 42f) / 42f))).coerceIn(0f, size.height)
             drawLine(
                 color = Color.White,
                 start = Offset(0f, targetY),
