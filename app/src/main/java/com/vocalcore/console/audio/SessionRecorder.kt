@@ -85,7 +85,7 @@ class SessionRecorder(
         val outFile = File(recordingsDir(), "VocalCore_$stamp.${fmt.ext}")
 
         _state.value = _state.value.copy(isRecording = true, elapsedSeconds = 0L)
-        NativeDspBridge.nativeSetRecording(true)
+        NativeDspBridge.safeSetRecording(true)
 
         timerJob = scope.launch(Dispatchers.Default) {
             val startMs = System.currentTimeMillis()
@@ -97,10 +97,12 @@ class SessionRecorder(
         }
 
         writerJob = scope.launch(Dispatchers.IO) {
-            if (fmt == RecordingFormat.WAV_24BIT) {
-                recordWav24Bit(outFile)
-            } else {
-                recordM4aAac(outFile)
+            runCatching {
+                if (fmt == RecordingFormat.WAV_24BIT) {
+                    recordWav24Bit(outFile)
+                } else {
+                    recordM4aAac(outFile)
+                }
             }
             refreshRecordings()
         }
@@ -108,32 +110,34 @@ class SessionRecorder(
 
     fun stopRecording() {
         if (!_state.value.isRecording) return
-        NativeDspBridge.nativeSetRecording(false)
+        NativeDspBridge.safeSetRecording(false)
         _state.value = _state.value.copy(isRecording = false)
         timerJob?.cancel()
         timerJob = null
     }
 
     fun deleteRecording(path: String) {
-        File(path).takeIf { it.exists() }?.delete()
+        runCatching { File(path).takeIf { it.exists() }?.delete() }
         refreshRecordings()
     }
 
     fun refreshRecordings() {
-        val fmtDate = SimpleDateFormat("MMM dd, HH:mm", Locale.US)
-        val files = recordingsDir().listFiles()
-            ?.filter { it.isFile && (it.extension == "wav" || it.extension == "m4a") }
-            ?.sortedByDescending { it.lastModified() }
-            ?.map {
-                RecordedSessionFile(
-                    name = it.name,
-                    path = it.absolutePath,
-                    sizeBytes = it.length(),
-                    formatLabel = if (it.extension == "wav") "24-bit / 48kHz WAV" else "AAC 256kbps M4A",
-                    dateLabel = fmtDate.format(Date(it.lastModified()))
-                )
-            } ?: emptyList()
-        _state.value = _state.value.copy(recordings = files)
+        runCatching {
+            val fmtDate = SimpleDateFormat("MMM dd, HH:mm", Locale.US)
+            val files = recordingsDir().listFiles()
+                ?.filter { it.isFile && (it.extension == "wav" || it.extension == "m4a") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.map {
+                    RecordedSessionFile(
+                        name = it.name,
+                        path = it.absolutePath,
+                        sizeBytes = it.length(),
+                        formatLabel = if (it.extension == "wav") "24-bit / 48kHz WAV" else "AAC 256kbps M4A",
+                        dateLabel = fmtDate.format(Date(it.lastModified()))
+                    )
+                } ?: emptyList()
+            _state.value = _state.value.copy(recordings = files)
+        }
     }
 
     private suspend fun recordWav24Bit(file: File) {
@@ -146,7 +150,7 @@ class SessionRecorder(
             out.write(ByteArray(44))
 
             while (_state.value.isRecording) {
-                val count = NativeDspBridge.nativeDrainRecordedAudio(floatBuf)
+                val count = NativeDspBridge.safeDrainRecordedAudio(floatBuf)
                 if (count > 0) {
                     var bIdx = 0
                     for (i in 0 until count) {
@@ -164,7 +168,7 @@ class SessionRecorder(
             }
             // Final drain
             while (true) {
-                val count = NativeDspBridge.nativeDrainRecordedAudio(floatBuf)
+                val count = NativeDspBridge.safeDrainRecordedAudio(floatBuf)
                 if (count <= 0) break
                 var bIdx = 0
                 for (i in 0 until count) {
@@ -257,7 +261,7 @@ class SessionRecorder(
         }
 
         while (_state.value.isRecording) {
-            val count = NativeDspBridge.nativeDrainRecordedAudio(floatBuf)
+            val count = NativeDspBridge.safeDrainRecordedAudio(floatBuf)
             if (count > 0) {
                 val inIdx = codec.dequeueInputBuffer(10_000)
                 if (inIdx >= 0) {

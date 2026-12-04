@@ -1,9 +1,12 @@
 package com.vocalcore.console
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vocalcore.console.audio.ActionCategory
@@ -19,6 +22,7 @@ import com.vocalcore.console.audio.SessionRecorder
 import com.vocalcore.console.audio.UsbAudioRouteState
 import com.vocalcore.console.audio.UsbOtgAudioRouter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,9 +38,12 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     private val _telemetry = MutableStateFlow(DspTelemetrySnapshot())
     val telemetry: StateFlow<DspTelemetrySnapshot> = _telemetry.asStateFlow()
 
+    private val _nativeStatusMessage = MutableStateFlow<String?>(null)
+    val nativeStatusMessage: StateFlow<String?> = _nativeStatusMessage.asStateFlow()
+
     private val _actionFeed = MutableStateFlow<List<DspActionTickerItem>>(
         listOf(
-            DspActionTickerItem(0L, "BOOT", "Autopilot DSP Initialized · 48kHz Float32", ActionCategory.SYSTEM)
+            DspActionTickerItem(0L, "BOOT", "Waiting for Audio Permission", ActionCategory.SYSTEM)
         )
     )
     val actionFeed: StateFlow<List<DspActionTickerItem>> = _actionFeed.asStateFlow()
@@ -50,7 +57,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     private val _sceneB = MutableStateFlow(ConsolePresets.BalladHall)
     val sceneB: StateFlow<DspSceneParams> = _sceneB.asStateFlow()
 
-    private val _morphRatio = MutableStateFlow(0f) // 0f = Scene A, 1f = Scene B
+    private val _morphRatio = MutableStateFlow(0f)
     val morphRatio: StateFlow<Float> = _morphRatio.asStateFlow()
 
     private val _masterOutputGain = MutableStateFlow(0.90f)
@@ -81,8 +88,13 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     val recorderState: StateFlow<RecorderUiState> = sessionRecorder.state
 
     private val usbRouter = UsbOtgAudioRouter(application, viewModelScope) { route ->
-        if (hasMicPermission) {
-            NativeDspBridge.nativeStart(route.inputDeviceId, route.outputDeviceId)
+        if (!hasMicPermission) return@UsbOtgAudioRouter
+        val started = NativeDspBridge.safeStart(route.inputDeviceId, route.outputDeviceId)
+        if (!started) {
+            _nativeStatusMessage.value = NativeDspBridge.loadError
+                ?: "Audio stream unavailable on ${route.deviceName}; retrying..."
+        } else {
+            _nativeStatusMessage.value = null
             syncControlsToNative()
             pushLocalTicker(
                 if (route.usbConnected) "USB OTG Locked: ${route.deviceName}" else "Audio Route: ${route.deviceName}",
@@ -93,57 +105,78 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     val usbRouteState: StateFlow<UsbAudioRouteState> = usbRouter.routeState
 
     private var hasMicPermission = false
+    private var telemetryJob: Job? = null
     private val tapTimestamps = ArrayDeque<Long>(6)
     private var nextActionId = 1L
 
     init {
-        NativeDspBridge.nativeCreate()
         batteryMonitor.start()
-        loadDefaultSoundboardAudio()
-        startTelemetryPolling()
     }
 
     fun onMicPermissionGranted() {
-        if (hasMicPermission) return
-        hasMicPermission = true
         val ctx = getApplication<Application>()
-        val intent = Intent(ctx, DspForegroundService::class.java)
-        ctx.startForegroundService(intent)
+        val granted = ContextCompat.checkSelfPermission(
+            ctx,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted || hasMicPermission) return
+        hasMicPermission = true
+
+        val nativeReady = NativeDspBridge.safeCreate()
+        if (!nativeReady) {
+            _nativeStatusMessage.value = "DSP Engine Error: ${NativeDspBridge.loadError ?: "Failed to load libvocalcore_dsp.so"}"
+            pushLocalTicker("DSP load failed: ${NativeDspBridge.loadError ?: "unknown"}", ActionCategory.FEEDBACK)
+            return
+        }
+
+        _nativeStatusMessage.value = null
+        pushLocalTicker("Autopilot DSP Initialized · 48kHz Float32", ActionCategory.SYSTEM)
+
+        runCatching {
+            val intent = Intent(ctx, DspForegroundService::class.java)
+            ContextCompat.startForegroundService(ctx, intent)
+        }
+
+        loadDefaultSoundboardAudio()
         usbRouter.startWatchdog()
+        startTelemetryPolling()
         syncControlsToNative()
     }
 
     private fun loadDefaultSoundboardAudio() {
         viewModelScope.launch(Dispatchers.Default) {
             for (pad in DefaultSoundboardPads.initial) {
-                val (pcm, frames) = AudioDecoderHelper.generateDefaultPadAudio(pad.index)
-                NativeDspBridge.nativeLoadSoundboardPad(pad.index, pcm, frames)
-                NativeDspBridge.nativeSetPadLoop(pad.index, pad.loopEnabled)
-                NativeDspBridge.nativeSetPadGain(pad.index, pad.gain)
+                runCatching {
+                    val (pcm, frames) = AudioDecoderHelper.generateDefaultPadAudio(pad.index)
+                    NativeDspBridge.safeLoadSoundboardPad(pad.index, pcm, frames)
+                    NativeDspBridge.safeSetPadLoop(pad.index, pad.loopEnabled)
+                    NativeDspBridge.safeSetPadGain(pad.index, pad.gain)
+                }
             }
-            NativeDspBridge.nativeSetSoundboardMasterGain(_soundboardMasterGain.value)
+            NativeDspBridge.safeSetSoundboardMasterGain(_soundboardMasterGain.value)
         }
     }
 
     private fun startTelemetryPolling() {
-        viewModelScope.launch(Dispatchers.Default) {
+        if (telemetryJob != null) return
+        telemetryJob = viewModelScope.launch(Dispatchers.Default) {
             val packed = FloatArray(229)
             val evt = FloatArray(4)
             val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
             while (isActive) {
-                NativeDspBridge.nativeReadTelemetry(packed)
-                _telemetry.value = NativeDspBridge.unpackTelemetry(packed)
-
-                var popped = 0
-                while (popped < 4 && NativeDspBridge.nativePopActionEvent(evt)) {
-                    val (msg, cat) = NativeDspBridge.formatActionEvent(evt)
-                    val stamp = timeFmt.format(Date())
-                    val item = DspActionTickerItem(nextActionId++, stamp, msg, cat)
-                    _actionFeed.value = (listOf(item) + _actionFeed.value).take(20)
-                    popped++
+                if (NativeDspBridge.safeReadTelemetry(packed)) {
+                    _telemetry.value = NativeDspBridge.unpackTelemetry(packed)
+                    var popped = 0
+                    while (popped < 4 && NativeDspBridge.safePopActionEvent(evt)) {
+                        val (msg, cat) = NativeDspBridge.formatActionEvent(evt)
+                        val stamp = timeFmt.format(Date())
+                        val item = DspActionTickerItem(nextActionId++, stamp, msg, cat)
+                        _actionFeed.value = (listOf(item) + _actionFeed.value).take(20)
+                        popped++
+                    }
                 }
-                delay(16L) // ~60fps HUD refresh
+                delay(16L)
             }
         }
     }
@@ -156,7 +189,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
 
     private fun syncControlsToNative() {
         val p = _sceneParams.value
-        NativeDspBridge.nativeUpdateControls(
+        NativeDspBridge.safeUpdateControls(
             autopilotEnabled = p.autopilotEnabled,
             vocalMute = _vocalMute.value,
             vocalDoublerEnabled = p.vocalDoublerEnabled,
@@ -171,6 +204,10 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
             delayBpm = p.delayBpm,
             manualEqDbArray = p.manualEqDb.toFloatArray()
         )
+    }
+
+    fun dismissNativeStatusMessage() {
+        _nativeStatusMessage.value = null
     }
 
     fun toggleControlsLocked() {
@@ -285,14 +322,13 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         _recordingsDialogOpen.value = open
     }
 
-    // Soundboard actions
     fun triggerOrStopPad(padIndex: Int) {
         if (_controlsLocked.value) return
         val isPlaying = (_telemetry.value.soundboardPlayingMask and (1 shl padIndex)) != 0
         if (isPlaying && _pads.value[padIndex].loopEnabled) {
-            NativeDspBridge.nativeStopPad(padIndex)
+            NativeDspBridge.safeStopPad(padIndex)
         } else {
-            NativeDspBridge.nativeTriggerPad(padIndex)
+            NativeDspBridge.safeTriggerPad(padIndex)
         }
     }
 
@@ -301,7 +337,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         val updated = _pads.value.map { pad ->
             if (pad.index == padIndex) {
                 val nextLoop = !pad.loopEnabled
-                NativeDspBridge.nativeSetPadLoop(padIndex, nextLoop)
+                NativeDspBridge.safeSetPadLoop(padIndex, nextLoop)
                 pad.copy(loopEnabled = nextLoop)
             } else pad
         }
@@ -325,7 +361,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                 } ?: "Custom Audio"
 
                 val (pcm, frames) = AudioDecoderHelper.decodeUriToStereo48k(ctx, uri)
-                NativeDspBridge.nativeLoadSoundboardPad(padIndex, pcm, frames)
+                NativeDspBridge.safeLoadSoundboardPad(padIndex, pcm, frames)
                 _pads.value = _pads.value.map { pad ->
                     if (pad.index == padIndex) {
                         val cleanLabel = displayName.substringBeforeLast('.').uppercase().take(12)
@@ -341,17 +377,16 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
 
     fun fadeOutAllPads() {
         if (_controlsLocked.value) return
-        NativeDspBridge.nativeFadeOutAllPads()
+        NativeDspBridge.safeFadeOutAllPads()
     }
 
     fun setSoundboardMasterGain(gain: Float) {
         if (_controlsLocked.value) return
         val g = gain.coerceIn(0f, 1.35f)
         _soundboardMasterGain.value = g
-        NativeDspBridge.nativeSetSoundboardMasterGain(g)
+        NativeDspBridge.safeSetSoundboardMasterGain(g)
     }
 
-    // Recorder
     fun toggleRecording() {
         if (_controlsLocked.value) return
         sessionRecorder.toggleRecording()
@@ -367,14 +402,17 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun reconnectUsb() {
-        usbRouter.forceReconnect()
+        if (hasMicPermission) {
+            usbRouter.forceReconnect()
+        }
     }
 
     override fun onCleared() {
         super.onCleared()
+        telemetryJob?.cancel()
         sessionRecorder.stopRecording()
         usbRouter.stopWatchdog()
         batteryMonitor.stop()
-        NativeDspBridge.nativeDestroy()
+        NativeDspBridge.safeDestroy()
     }
 }

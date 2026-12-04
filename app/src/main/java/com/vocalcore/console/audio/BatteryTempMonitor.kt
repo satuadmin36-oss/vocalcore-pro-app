@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,11 +22,18 @@ class BatteryTempMonitor(private val context: Context) {
     }
 
     fun start() {
-        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-        val sticky = context.registerReceiver(receiver, filter)
-        if (sticky != null) {
-            val rawTenths = sticky.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 325)
-            _tempCelsius.value = rawTenths / 10f
+        runCatching {
+            val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            val sticky = ContextCompat.registerReceiver(
+                context,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            if (sticky != null) {
+                val rawTenths = sticky.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 325)
+                _tempCelsius.value = rawTenths / 10f
+            }
         }
     }
 

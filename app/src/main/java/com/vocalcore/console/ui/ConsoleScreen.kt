@@ -73,6 +73,7 @@ fun ConsoleScreen(
     val recorder by viewModel.recorderState.collectAsState()
     val manualOpen by viewModel.manualDrawerOpen.collectAsState()
     val recordingsOpen by viewModel.recordingsDialogOpen.collectAsState()
+    val nativeStatus by viewModel.nativeStatusMessage.collectAsState()
 
     Column(
         modifier = Modifier
@@ -254,6 +255,38 @@ fun ConsoleScreen(
                         fontFamily = FontFamily.Monospace
                     )
                 }
+            }
+        }
+
+        if (nativeStatus != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF2B1317), RoundedCornerShape(6.dp))
+                    .border(1.dp, ConsoleColors.CrimsonClip, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = nativeStatus ?: "",
+                    color = Color(0xFFFCA5A5),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "RETRY / DISMISS",
+                    color = ConsoleColors.CyanBright,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable {
+                        viewModel.dismissNativeStatusMessage()
+                        viewModel.reconnectUsb()
+                    }
+                )
             }
         }
 

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: ConsoleViewModel by viewModels()
     private var pendingPadImportIndex: Int = -1
     private var micGranted by mutableStateOf(false)
+    private var permissionPromptedOnce = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -59,10 +61,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Dedicated hardware console safeguards: Permanent Landscape + Keep Screen Awake + Immersive Full-Screen
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        enableImmersiveFullscreen()
+        runCatching {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
 
         micGranted = ContextCompat.checkSelfPermission(
             this,
@@ -71,8 +73,6 @@ class MainActivity : ComponentActivity() {
 
         if (micGranted) {
             viewModel.onMicPermissionGranted()
-        } else {
-            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
 
         setContent {
@@ -82,10 +82,20 @@ class MainActivity : ComponentActivity() {
                         viewModel = viewModel,
                         onRequestImportPadAudio = { padIdx ->
                             pendingPadImportIndex = padIdx
-                            importAudioLauncher.launch(arrayOf("audio/*"))
+                            runCatching {
+                                importAudioLauncher.launch(arrayOf("audio/*"))
+                            }
                         }
                     )
                 } else {
+                    LaunchedEffect(Unit) {
+                        if (!permissionPromptedOnce) {
+                            permissionPromptedOnce = true
+                            runCatching {
+                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -101,7 +111,11 @@ class MainActivity : ComponentActivity() {
                             fontWeight = FontWeight.SemiBold
                         )
                         Button(
-                            onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                            onClick = {
+                                runCatching {
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
                             modifier = Modifier.padding(top = 16.dp)
                         ) {
                             Text("Grant Audio Permission & Launch Autopilot")
@@ -109,6 +123,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+
+        window.decorView.post {
+            enableImmersiveFullscreen()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val grantedNow = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (grantedNow && !micGranted) {
+            micGranted = true
+            viewModel.onMicPermissionGranted()
         }
     }
 
@@ -120,10 +150,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enableImmersiveFullscreen() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        runCatching {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                hide(WindowInsetsCompat.Type.systemBars())
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
         }
     }
 }

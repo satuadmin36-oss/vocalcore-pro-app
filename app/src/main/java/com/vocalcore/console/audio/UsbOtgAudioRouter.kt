@@ -1,6 +1,7 @@
 package com.vocalcore.console.audio
 
 import android.content.Context
+import android.hardware.usb.UsbManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -19,7 +20,7 @@ import kotlinx.coroutines.launch
 
 data class UsbAudioRouteState(
     val usbConnected: Boolean = false,
-    val deviceName: String = "Internal Fallback Audio",
+    val deviceName: String = "Built-in Audio (Connect USB OTG)",
     val inputDeviceId: Int = 0,
     val outputDeviceId: Int = 0,
     val reconnectCount: Int = 0
@@ -30,7 +31,11 @@ class UsbOtgAudioRouter(
     private val scope: CoroutineScope,
     private val onRouteChanged: (UsbAudioRouteState) -> Unit
 ) {
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val audioManager: AudioManager? =
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val usbManager: UsbManager? =
+        context.getSystemService(Context.USB_SERVICE) as? UsbManager
+
     private val _routeState = MutableStateFlow(UsbAudioRouteState())
     val routeState: StateFlow<UsbAudioRouteState> = _routeState.asStateFlow()
 
@@ -50,18 +55,22 @@ class UsbOtgAudioRouter(
     fun startWatchdog() {
         if (started) return
         started = true
-        audioManager.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+        runCatching {
+            audioManager?.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+        }
         evaluateAndRoute(forceRestart = true)
 
         watchdogJob = scope.launch(Dispatchers.Default) {
             val probeBuf = FloatArray(229)
             while (isActive) {
                 delay(750L)
-                NativeDspBridge.nativeReadTelemetry(probeBuf)
-                val disconnected = probeBuf[26] > 0.5f
-                val running = probeBuf[24] > 0.5f
-                if (disconnected || !running) {
-                    evaluateAndRoute(forceRestart = true)
+                if (!NativeDspBridge.isLoaded) continue
+                if (NativeDspBridge.safeReadTelemetry(probeBuf)) {
+                    val disconnected = probeBuf[26] > 0.5f
+                    val running = probeBuf[24] > 0.5f
+                    if (disconnected || !running) {
+                        evaluateAndRoute(forceRestart = true)
+                    }
                 }
             }
         }
@@ -72,7 +81,9 @@ class UsbOtgAudioRouter(
         started = false
         watchdogJob?.cancel()
         watchdogJob = null
-        audioManager.unregisterAudioDeviceCallback(deviceCallback)
+        runCatching {
+            audioManager?.unregisterAudioDeviceCallback(deviceCallback)
+        }
     }
 
     fun forceReconnect() {
@@ -90,11 +101,34 @@ class UsbOtgAudioRouter(
 
     @Synchronized
     private fun evaluateAndRoute(forceRestart: Boolean) {
-        val inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
-        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val mgr = audioManager
+        if (mgr == null) {
+            val fallback = UsbAudioRouteState(
+                usbConnected = false,
+                deviceName = "Default Audio Route",
+                inputDeviceId = 0,
+                outputDeviceId = 0,
+                reconnectCount = _routeState.value.reconnectCount
+            )
+            _routeState.value = fallback
+            if (forceRestart) onRouteChanged(fallback)
+            return
+        }
+
+        val inputs: Array<AudioDeviceInfo> = runCatching {
+            mgr.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        }.getOrDefault(emptyArray())
+
+        val outputs: Array<AudioDeviceInfo> = runCatching {
+            mgr.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        }.getOrDefault(emptyArray())
 
         val usbIn = inputs.firstOrNull { isUsbAudioDevice(it) }
         val usbOut = outputs.firstOrNull { isUsbAudioDevice(it) }
+
+        val hasUsbDeviceAttached = runCatching {
+            (usbManager?.deviceList?.isNotEmpty() == true)
+        }.getOrDefault(false)
 
         val usbReady = (usbIn != null || usbOut != null)
         val selectedInId = usbIn?.id ?: inputs.firstOrNull {
@@ -108,15 +142,22 @@ class UsbOtgAudioRouter(
         }?.id ?: 0
 
         val usbLabel = when {
-            usbOut != null && usbIn != null -> usbOut.productName?.toString()?.takeIf { it.isNotBlank() } ?: "USB OTG Soundcard"
+            usbOut != null && usbIn != null ->
+                usbOut.productName?.toString()?.takeIf { it.isNotBlank() } ?: "USB OTG Soundcard"
             usbOut != null -> "${usbOut.productName ?: "USB Audio Out"} (OTG)"
             usbIn != null -> "${usbIn.productName ?: "USB Mic In"} (OTG)"
-            else -> "Built-in Audio (Connect USB OTG)"
+            hasUsbDeviceAttached -> "USB Device Connected (Audio Ready)"
+            else -> "Built-in Audio (No USB OTG)"
         }
 
-        // Enforce communication/media routing cleanly
+        // Safely set communication device only if the USB output is actually eligible
         if (usbOut != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            audioManager.setCommunicationDevice(usbOut)
+            runCatching {
+                val eligible = mgr.availableCommunicationDevices.any { it.id == usbOut.id }
+                if (eligible) {
+                    mgr.setCommunicationDevice(usbOut)
+                }
+            }
         }
 
         val prev = _routeState.value

@@ -58,8 +58,28 @@ enum class ActionCategory {
 }
 
 object NativeDspBridge {
-    init {
-        System.loadLibrary("vocalcore_dsp")
+    @Volatile
+    var isLoaded: Boolean = false
+        private set
+
+    @Volatile
+    var loadError: String? = null
+        private set
+
+    @Synchronized
+    fun ensureLoaded(): Boolean {
+        if (isLoaded) return true
+        return try {
+            runCatching { System.loadLibrary("c++_shared") }
+            System.loadLibrary("vocalcore_dsp")
+            isLoaded = true
+            loadError = null
+            true
+        } catch (t: Throwable) {
+            isLoaded = false
+            loadError = t.localizedMessage ?: t::class.java.simpleName
+            false
+        }
     }
 
     external fun nativeCreate()
@@ -101,6 +121,167 @@ object NativeDspBridge {
 
     external fun nativeReadTelemetry(outPacked: FloatArray)
     external fun nativePopActionEvent(outEvent: FloatArray): Boolean
+
+    fun safeCreate(): Boolean = try {
+        if (!ensureLoaded()) false else {
+            nativeCreate()
+            true
+        }
+    } catch (t: Throwable) {
+        loadError = t.localizedMessage ?: t::class.java.simpleName
+        false
+    }
+
+    fun safeDestroy() {
+        if (!isLoaded) return
+        try {
+            nativeDestroy()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeStart(inputDeviceId: Int, outputDeviceId: Int): Boolean = try {
+        if (!ensureLoaded()) false else nativeStart(inputDeviceId, outputDeviceId)
+    } catch (t: Throwable) {
+        loadError = t.localizedMessage ?: t::class.java.simpleName
+        false
+    }
+
+    fun safeStop() {
+        if (!isLoaded) return
+        try {
+            nativeStop()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeUpdateControls(
+        autopilotEnabled: Boolean,
+        vocalMute: Boolean,
+        vocalDoublerEnabled: Boolean,
+        inputTrimDb: Float,
+        masterOutputGain: Float,
+        manualGateThreshDb: Float,
+        manualHpfHz: Float,
+        manualDeEsserAmount: Float,
+        manualCompAmount: Float,
+        manualReverbMix: Float,
+        manualDelayMix: Float,
+        delayBpm: Float,
+        manualEqDbArray: FloatArray
+    ) {
+        if (!isLoaded) return
+        try {
+            nativeUpdateControls(
+                autopilotEnabled,
+                vocalMute,
+                vocalDoublerEnabled,
+                inputTrimDb,
+                masterOutputGain,
+                manualGateThreshDb,
+                manualHpfHz,
+                manualDeEsserAmount,
+                manualCompAmount,
+                manualReverbMix,
+                manualDelayMix,
+                delayBpm,
+                manualEqDbArray
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeLoadSoundboardPad(padIndex: Int, stereoPcmInterleaved: FloatArray?, numFrames: Int) {
+        if (!isLoaded) return
+        try {
+            nativeLoadSoundboardPad(padIndex, stereoPcmInterleaved, numFrames)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeTriggerPad(padIndex: Int) {
+        if (!isLoaded) return
+        try {
+            nativeTriggerPad(padIndex)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeStopPad(padIndex: Int) {
+        if (!isLoaded) return
+        try {
+            nativeStopPad(padIndex)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeFadeOutAllPads() {
+        if (!isLoaded) return
+        try {
+            nativeFadeOutAllPads()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeSetPadLoop(padIndex: Int, loop: Boolean) {
+        if (!isLoaded) return
+        try {
+            nativeSetPadLoop(padIndex, loop)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeSetPadGain(padIndex: Int, gain: Float) {
+        if (!isLoaded) return
+        try {
+            nativeSetPadGain(padIndex, gain)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeSetSoundboardMasterGain(gain: Float) {
+        if (!isLoaded) return
+        try {
+            nativeSetSoundboardMasterGain(gain)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeSetRecording(active: Boolean) {
+        if (!isLoaded) return
+        try {
+            nativeSetRecording(active)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun safeDrainRecordedAudio(outBuffer: FloatArray): Int {
+        if (!isLoaded) return 0
+        return try {
+            nativeDrainRecordedAudio(outBuffer)
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    fun safeReadTelemetry(outPacked: FloatArray): Boolean {
+        if (!isLoaded) return false
+        return try {
+            nativeReadTelemetry(outPacked)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun safePopActionEvent(outEvent: FloatArray): Boolean {
+        if (!isLoaded) return false
+        return try {
+            nativePopActionEvent(outEvent)
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     fun unpackTelemetry(buf: FloatArray): DspTelemetrySnapshot {
         val notches = mutableListOf<Float>()

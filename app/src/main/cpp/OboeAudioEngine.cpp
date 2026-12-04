@@ -223,8 +223,15 @@ oboe::DataCallbackResult OboeAudioEngine::onAudioReady(oboe::AudioStream* audioS
 
     dspChain_.processBlock(monoScratch_.data(), outBuffer, safeFrames, soundboard_, recorder_);
 
-    // Update RTT latency & CPU DSP Load
-    if (outputStream_ && inputStream_) {
+    if (safeFrames < numFrames) {
+        std::fill(outBuffer + safeFrames * outputChannels_,
+                  outBuffer + numFrames * outputChannels_,
+                  0.0f);
+    }
+
+    // Update RTT latency periodically
+    static uint32_t latencyPollCounter = 0;
+    if ((++latencyPollCounter & 31u) == 0u && outputStream_ && inputStream_) {
         auto latOut = outputStream_->calculateLatencyMillis();
         auto latIn = inputStream_->calculateLatencyMillis();
         if (latOut && latIn) {
