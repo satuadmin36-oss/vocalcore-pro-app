@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
@@ -58,6 +59,41 @@ class MainActivity : ComponentActivity() {
         pendingPadImportIndex = -1
     }
 
+    private val photoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.saveOwnerPhoto(uri)
+        }
+    }
+
+    private val legacyPhotoLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.saveOwnerPhoto(uri)
+        }
+    }
+
+    private fun launchOwnerPhotoPicker() {
+        val launchedModern = runCatching {
+            if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(this)) {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+
+        if (!launchedModern) {
+            runCatching {
+                legacyPhotoLauncher.launch("image/*")
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -85,7 +121,8 @@ class MainActivity : ComponentActivity() {
                             runCatching {
                                 importAudioLauncher.launch(arrayOf("audio/*"))
                             }
-                        }
+                        },
+                        onPickOwnerPhoto = { launchOwnerPhotoPicker() }
                     )
                 } else {
                     LaunchedEffect(Unit) {

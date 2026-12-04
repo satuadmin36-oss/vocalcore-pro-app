@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -26,90 +29,103 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vocalcore.console.audio.DspActionTickerItem
 import com.vocalcore.console.audio.DspTelemetrySnapshot
+import com.vocalcore.console.audio.HealthStatus
 import com.vocalcore.console.ui.theme.ConsoleColors
 import kotlin.math.log10
 
+/**
+ * Recessed Glass OLED/TFT Display Screen hosting the 60fps Dual FFT Spectrum,
+ * 6-Band EQ Overlay, Classifier HUD, and Live Action Ticker.
+ */
 @Composable
 fun SpectrumAnalyzerCanvas(
     telemetry: DspTelemetrySnapshot,
+    actionFeed: List<DspActionTickerItem>,
     modifier: Modifier = Modifier
 ) {
+    val bezelShape = RoundedCornerShape(7.dp)
     Column(
         modifier = modifier
-            .background(ConsoleColors.PanelBg, RoundedCornerShape(10.dp))
-            .border(1.dp, ConsoleColors.BezelBorder, RoundedCornerShape(10.dp))
-            .padding(10.dp)
+            .clip(bezelShape)
+            .background(ConsoleColors.OledGlassBg)
+            .border(
+                width = 1.5.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        ConsoleColors.BezelShadow,
+                        Color(0xFF1A2230),
+                        ConsoleColors.BezelHighlight.copy(alpha = 0.7f)
+                    )
+                ),
+                shape = bezelShape
+            )
+            .padding(horizontal = 7.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        // Header row: Legend + Classifier Mode + Gate/HPF Telemetry
+        // Tier 1 Header: Screen Title + Legend + Live Singing/Speech Classifier (never clips on 20:9 phone)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 6.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f, fill = false)
             ) {
                 Text(
-                    text = "DUAL FFT 20Hz–20kHz",
+                    text = "OLED FFT",
                     color = ConsoleColors.TextPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    softWrap = false
                 )
-                LegendChip(color = ConsoleColors.TextMuted, label = "RAW MIC")
-                LegendChip(color = ConsoleColors.CyanBright, label = "PROCESSED")
-                LegendChip(color = ConsoleColors.AmberWarn, label = "6-BAND EQ")
+                LegendChip(color = ConsoleColors.TextMuted, label = "RAW")
+                LegendChip(color = ConsoleColors.CyanBright, label = "DSP")
+                LegendChip(color = ConsoleColors.AmberWarn, label = "EQ")
             }
 
             val isSinging = telemetry.singingConfidence >= 0.52f
             val modeLabel = if (isSinging) {
-                "SINGING · STUDIO REVERB (${(telemetry.activeReverbMix * 100).toInt()}%)"
+                "SING · REV ${(telemetry.activeReverbMix * 100).toInt()}%"
             } else {
-                "HOST SPEECH · AUTO-DRY 90%"
+                "HOST SPEECH · DRY"
             }
             val modeColor = if (isSinging) ConsoleColors.CyanBright else ConsoleColors.EmeraldOptimal
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (telemetry.isFemaleTimbre) "TIMBRE: HIGH" else "TIMBRE: WARM",
-                    color = ConsoleColors.TextSecondary,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = "GATE ${telemetry.activeGateThreshDb.toInt()}dB · HPF ${telemetry.activeHpfHz.toInt()}Hz",
-                    color = if (telemetry.gateOpen) ConsoleColors.EmeraldOptimal else ConsoleColors.TextMuted,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = modeLabel,
-                    color = modeColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
+            Text(
+                text = modeLabel,
+                color = modeColor,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
-        // 60fps FFT & EQ Graph
+        // Main 60fps FFT & EQ Graph inside OLED glass
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(ConsoleColors.ChassisBg, RoundedCornerShape(6.dp))
-                .border(1.dp, Color(0xFF1A2230), RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(4.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF070C14), Color(0xFF030508))
+                    )
+                )
+                .border(1.dp, Color(0xFF151E2C), RoundedCornerShape(4.dp))
         ) {
-            Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp)) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp)) {
                 val w = size.width
                 val h = size.height
                 if (w <= 16f || h <= 16f) return@Canvas
@@ -134,19 +150,19 @@ fun SpectrumAnalyzerCanvas(
                 for (db in gridDbs) {
                     val y = dbToY(db)
                     drawLine(
-                        color = Color(0xFF1A2230),
+                        color = Color(0xFF172233),
                         start = Offset(0f, y),
                         end = Offset(w, y),
                         strokeWidth = if (db == 0f) 1.5f else 1f
                     )
                 }
 
-                // Vertical Log Frequency Grid (50, 100, 250, 500, 1k, 2.5k, 5k, 10k)
+                // Vertical Log Frequency Grid
                 val gridFreqs = listOf(50f, 100f, 250f, 500f, 1000f, 2500f, 5000f, 10000f)
                 for (f in gridFreqs) {
                     val x = freqToX(f)
                     drawLine(
-                        color = Color(0xFF151C28),
+                        color = Color(0xFF121B28),
                         start = Offset(x, 0f),
                         end = Offset(x, h),
                         strokeWidth = 1f
@@ -168,8 +184,8 @@ fun SpectrumAnalyzerCanvas(
                         path = rawPath,
                         color = Color(0xFF64748B),
                         style = Stroke(
-                            width = 2f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                            width = 1.8f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f), 0f)
                         )
                     )
 
@@ -203,10 +219,10 @@ fun SpectrumAnalyzerCanvas(
                     drawPath(
                         path = procStroke,
                         color = ConsoleColors.CyanBright,
-                        style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
 
-                    // 3. Active 6-Band EQ + HPF + Notch Overlay Curve (centered around 0dB -> mid height)
+                    // 3. Active 6-Band EQ + HPF + Notch Overlay Curve
                     val eqZeroY = h * 0.42f
                     val eqScalePx = h * 0.016f
                     val maxEqY = (h - 4f).coerceAtLeast(4f)
@@ -225,7 +241,7 @@ fun SpectrumAnalyzerCanvas(
                     drawPath(
                         path = eqPath,
                         color = ConsoleColors.AmberWarn,
-                        style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                 }
 
@@ -241,20 +257,95 @@ fun SpectrumAnalyzerCanvas(
                 }
             }
 
+            // Compact top-left & top-right corner HUD inside OLED screen
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (telemetry.isFemaleTimbre) "VOICE: HIGH" else "VOICE: WARM",
+                    color = ConsoleColors.TextSecondary.copy(alpha = 0.85f),
+                    fontSize = 8.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = "GATE ${telemetry.activeGateThreshDb.toInt()}dB · HPF ${telemetry.activeHpfHz.toInt()}Hz · NOTCH ${telemetry.activeNotchCount}",
+                    color = if (telemetry.gateOpen) ConsoleColors.EmeraldOptimal else ConsoleColors.TextMuted,
+                    fontSize = 8.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             // Frequency axis labels bottom overlay
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                listOf("20", "60", "125", "290", "650", "1.8k", "3.2k", "6.8k", "12k", "20k").forEach { lbl ->
+                listOf("20", "80", "250", "650", "1.8k", "3.2k", "6.8k", "20k").forEach { lbl ->
                     Text(
                         text = lbl,
                         color = ConsoleColors.TextMuted,
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontSize = 7.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        // Embedded OLED Footer Strip: Health Status + Live Scrolling Action Ticker
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF0A0F18), RoundedCornerShape(3.dp))
+                .padding(horizontal = 5.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val healthColor = when (telemetry.healthStatus) {
+                HealthStatus.CRYSTAL_CLEAR -> ConsoleColors.EmeraldOptimal
+                HealthStatus.INPUT_CLIPPING -> ConsoleColors.CrimsonClip
+                HealthStatus.FEEDBACK_SUPPRESSED -> ConsoleColors.AmberWarn
+            }
+            val shortHealth = when (telemetry.healthStatus) {
+                HealthStatus.CRYSTAL_CLEAR -> "OPTIMAL"
+                HealthStatus.INPUT_CLIPPING -> "CLIP WARN"
+                HealthStatus.FEEDBACK_SUPPRESSED -> "NOTCH ON"
+            }
+            Text(
+                text = shortHealth,
+                color = healthColor,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                softWrap = false
+            )
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(actionFeed, key = { it.id }) { item ->
+                    Text(
+                        text = "[${item.timestamp}] ${item.message}",
+                        color = ConsoleColors.TextSecondary,
+                        fontSize = 8.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -266,16 +357,20 @@ fun SpectrumAnalyzerCanvas(
 private fun LegendChip(color: Color, label: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Canvas(modifier = Modifier.size(6.dp)) {
-            drawCircle(color = color, radius = 3.dp.toPx())
+        Canvas(modifier = Modifier.size(5.dp)) {
+            if (size.width > 1f) {
+                drawCircle(color = color, radius = (size.minDimension * 0.45f))
+            }
         }
         Text(
             text = label,
             color = ConsoleColors.TextSecondary,
-            fontSize = 9.sp,
-            fontFamily = FontFamily.Monospace
+            fontSize = 8.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

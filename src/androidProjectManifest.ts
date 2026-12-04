@@ -4,6 +4,7 @@ import libsVersions from '../gradle/libs.versions.toml?raw';
 import androidCi from '../.github/workflows/android-ci.yml?raw';
 import appBuild from '../app/build.gradle.kts?raw';
 import manifestXml from '../app/src/main/AndroidManifest.xml?raw';
+import filePathsXml from '../app/src/main/res/xml/file_paths.xml?raw';
 import cmakeLists from '../app/src/main/cpp/CMakeLists.txt?raw';
 import dspMathH from '../app/src/main/cpp/DspMath.h?raw';
 import radix2FftH from '../app/src/main/cpp/Radix2Fft.h?raw';
@@ -28,6 +29,7 @@ import spectrumCanvasKt from '../app/src/main/java/com/vocalcore/console/ui/comp
 import broadcastMetersKt from '../app/src/main/java/com/vocalcore/console/ui/components/BroadcastMeters.kt?raw';
 import soundboardPanelKt from '../app/src/main/java/com/vocalcore/console/ui/components/SoundboardPanel.kt?raw';
 import manualDrawerKt from '../app/src/main/java/com/vocalcore/console/ui/components/ManualOverrideDrawer.kt?raw';
+import hardwareControlsKt from '../app/src/main/java/com/vocalcore/console/ui/components/HardwareControls.kt?raw';
 import consoleScreenKt from '../app/src/main/java/com/vocalcore/console/ui/ConsoleScreen.kt?raw';
 import mainActivityKt from '../app/src/main/java/com/vocalcore/console/MainActivity.kt?raw';
 
@@ -44,6 +46,7 @@ export const ANDROID_PROJECT_FILES: ProjectSourceFile[] = [
   { path: 'settings.gradle.kts', group: 'Build & CI', content: rootSettings },
   { path: 'build.gradle.kts', group: 'Build & CI', content: rootBuild },
   { path: 'app/src/main/AndroidManifest.xml', group: 'Build & CI', content: manifestXml },
+  { path: 'app/src/main/res/xml/file_paths.xml', group: 'Build & CI', content: filePathsXml },
   { path: '.github/workflows/android-ci.yml', group: 'Build & CI', content: androidCi },
 
   { path: 'app/src/main/cpp/OboeAudioEngine.h', group: 'C++ Oboe DSP', content: oboeEngineH },
@@ -70,6 +73,7 @@ export const ANDROID_PROJECT_FILES: ProjectSourceFile[] = [
   { path: 'app/src/main/java/com/vocalcore/console/ui/ConsoleScreen.kt', group: 'Jetpack Compose UI', content: consoleScreenKt },
   { path: 'app/src/main/java/com/vocalcore/console/ui/components/SpectrumAnalyzerCanvas.kt', group: 'Jetpack Compose UI', content: spectrumCanvasKt },
   { path: 'app/src/main/java/com/vocalcore/console/ui/components/BroadcastMeters.kt', group: 'Jetpack Compose UI', content: broadcastMetersKt },
+  { path: 'app/src/main/java/com/vocalcore/console/ui/components/HardwareControls.kt', group: 'Jetpack Compose UI', content: hardwareControlsKt },
   { path: 'app/src/main/java/com/vocalcore/console/ui/components/SoundboardPanel.kt', group: 'Jetpack Compose UI', content: soundboardPanelKt },
   { path: 'app/src/main/java/com/vocalcore/console/ui/components/ManualOverrideDrawer.kt', group: 'Jetpack Compose UI', content: manualDrawerKt },
   { path: 'app/src/main/java/com/vocalcore/console/ui/theme/ConsoleTheme.kt', group: 'Jetpack Compose UI', content: consoleThemeKt },

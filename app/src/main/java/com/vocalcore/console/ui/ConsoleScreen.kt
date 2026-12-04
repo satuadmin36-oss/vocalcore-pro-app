@@ -4,29 +4,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -37,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -45,20 +36,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vocalcore.console.ConsolePresets
 import com.vocalcore.console.ConsoleViewModel
-import com.vocalcore.console.audio.HealthStatus
 import com.vocalcore.console.audio.RecordingFormat
 import com.vocalcore.console.ui.components.BroadcastMetersPanel
+import com.vocalcore.console.ui.components.FaderDbScaleRail
+import com.vocalcore.console.ui.components.HardwareChassisPanel
+import com.vocalcore.console.ui.components.HardwarePushButton
+import com.vocalcore.console.ui.components.HardwareVerticalFader
 import com.vocalcore.console.ui.components.ManualOverrideDialog
+import com.vocalcore.console.ui.components.OwnerNameplateBadge
+import com.vocalcore.console.ui.components.OwnerPhotoEqualizerBadge
 import com.vocalcore.console.ui.components.RecordingsListDialog
+import com.vocalcore.console.ui.components.RotaryDspKnob
 import com.vocalcore.console.ui.components.SoundboardPanel
 import com.vocalcore.console.ui.components.SpectrumAnalyzerCanvas
 import com.vocalcore.console.ui.theme.ConsoleColors
+import kotlin.math.abs
 
 @Composable
 fun ConsoleScreen(
     viewModel: ConsoleViewModel,
-    onRequestImportPadAudio: (Int) -> Unit
+    onRequestImportPadAudio: (Int) -> Unit,
+    onPickOwnerPhoto: () -> Unit
 ) {
+    val context = LocalContext.current
+    val ownerAvatar by viewModel.ownerAvatarBitmap.collectAsState()
     val telemetry by viewModel.telemetry.collectAsState()
     val actionFeed by viewModel.actionFeed.collectAsState()
     val scene by viewModel.sceneParams.collectAsState()
@@ -79,180 +80,130 @@ fun ConsoleScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ConsoleColors.ChassisBg)
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // 1. TOP TELEMETRY & HARDWARE STATUS BAR
-        Row(
+        // 1. TOP CHASSIS TELEMETRY BAR (Designed to fit 20:9 landscape with zero clipping)
+        HardwareChassisPanel(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .background(ConsoleColors.PanelBg, RoundedCornerShape(8.dp))
-                .border(1.dp, ConsoleColors.BezelBorder, RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .height(42.dp),
+            cornerRadius = 7.dp,
+            showScrews = true
         ) {
-            // Left: Brand + USB OTG Connection Badge
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "VOCALCORE PRO",
-                    color = ConsoleColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.sp
-                )
+                // Left: Live EQ Owner Photo + Brand + Brushed Gold Owner Badge + Compact USB OTG Pill
+                Row(
+                    modifier = Modifier.weight(0.41f, fill = false),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OwnerPhotoEqualizerBadge(
+                        avatarBitmap = ownerAvatar,
+                        fftBands = telemetry.procFftBands,
+                        outputPeakDbfs = telemetry.outputPeakDbfs,
+                        onClick = onPickOwnerPhoto
+                    )
+                    Text(
+                        text = "VOCALCORE",
+                        color = ConsoleColors.TextPrimary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.7.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    OwnerNameplateBadge(ownerName = "IIS NDU")
 
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 98.dp)
+                            .background(
+                                if (usbRoute.usbConnected) Color(0xFF0A2A22) else Color(0xFF281E0E),
+                                RoundedCornerShape(4.dp)
+                            )
+                            .border(
+                                1.dp,
+                                if (usbRoute.usbConnected) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
+                                RoundedCornerShape(4.dp)
+                            )
+                            .clickable { viewModel.reconnectUsb() }
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Usb,
+                            contentDescription = "USB OTG",
+                            tint = if (usbRoute.usbConnected) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = if (usbRoute.usbConnected) usbRoute.deviceName else "USB OTG",
+                            color = if (usbRoute.usbConnected) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Center: Compact Recessed Telemetry Strip
                 Row(
                     modifier = Modifier
-                        .background(
-                            if (usbRoute.usbConnected) Color(0xFF0A2A22) else Color(0xFF2B2010),
-                            RoundedCornerShape(5.dp)
-                        )
-                        .border(
-                            1.dp,
-                            if (usbRoute.usbConnected) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
-                            RoundedCornerShape(5.dp)
-                        )
-                        .clickable { viewModel.reconnectUsb() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .background(ConsoleColors.OledGlassBg, RoundedCornerShape(4.dp))
+                        .border(1.dp, ConsoleColors.BezelBorder, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Usb,
-                        contentDescription = "USB OTG",
-                        tint = if (usbRoute.usbConnected) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
-                        modifier = Modifier.height(14.dp)
-                    )
-                    Text(
-                        text = if (usbRoute.usbConnected) "USB OTG: ${usbRoute.deviceName}" else "USB OTG: ${usbRoute.deviceName}",
-                        color = if (usbRoute.usbConnected) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Center: Hardware Telemetry Chips
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TelemetryMetric("LATENCY", String.format("%.1fms", telemetry.roundTripLatencyMs), ConsoleColors.CyanBright)
-                TelemetryMetric("RATE", "${telemetry.sampleRate / 1000}kHz", ConsoleColors.TextPrimary)
-                TelemetryMetric("BUF", "${telemetry.bufferFrames}f", ConsoleColors.TextPrimary)
-                TelemetryMetric("CPU DSP", String.format("%.1f%%", telemetry.cpuDspLoadPercent), ConsoleColors.EmeraldOptimal)
-                TelemetryMetric("TEMP", String.format("%.1f°C", batteryTemp), if (batteryTemp > 41f) ConsoleColors.AmberWarn else ConsoleColors.TextSecondary)
-            }
-
-            // Right: Autopilot Toggle + Manual Drawer + Lock Controls
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = { viewModel.toggleAutopilot() },
-                    enabled = !controlsLocked,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (scene.autopilotEnabled) Color(0xFF0A2E25) else Color(0xFF282012)
-                    ),
-                    shape = RoundedCornerShape(6.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text(
-                        text = if (scene.autopilotEnabled) "AUTOPILOT: ACTIVE" else "MANUAL OVERRIDE",
-                        color = if (scene.autopilotEnabled) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                    TelemetryMetric("LAT", String.format("%.1fms", telemetry.roundTripLatencyMs), ConsoleColors.CyanBright)
+                    TelemetryMetric("RATE", "${telemetry.sampleRate / 1000}k", ConsoleColors.TextPrimary)
+                    TelemetryMetric("BUF", "${telemetry.bufferFrames}f", ConsoleColors.TextPrimary)
+                    TelemetryMetric("CPU", String.format("%.0f%%", telemetry.cpuDspLoadPercent), ConsoleColors.EmeraldOptimal)
+                    TelemetryMetric(
+                        "TMP",
+                        String.format("%.0f°C", batteryTemp),
+                        if (batteryTemp > 41f) ConsoleColors.AmberWarn else ConsoleColors.TextSecondary
                     )
                 }
 
-                Button(
-                    onClick = { viewModel.setManualDrawerOpen(true) },
-                    enabled = !controlsLocked,
-                    colors = ButtonDefaults.buttonColors(containerColor = ConsoleColors.SurfaceElevated),
-                    shape = RoundedCornerShape(6.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
+                // Right: Backlit Autopilot, Tweak & Lock Keys
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Tune, contentDescription = "Manual", tint = ConsoleColors.CyanBright, modifier = Modifier.height(14.dp))
-                    Text(" TWEAK", color = ConsoleColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-
-                Button(
-                    onClick = { viewModel.toggleControlsLocked() },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (controlsLocked) ConsoleColors.CrimsonClip else ConsoleColors.SurfaceElevated
-                    ),
-                    shape = RoundedCornerShape(6.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Icon(
-                        imageVector = if (controlsLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                        contentDescription = "Lock Controls",
-                        tint = if (controlsLocked) Color.White else ConsoleColors.TextSecondary,
-                        modifier = Modifier.height(13.dp)
+                    HardwarePushButton(
+                        label = if (scene.autopilotEnabled) "AUTOPILOT" else "MANUAL",
+                        active = scene.autopilotEnabled,
+                        ledColor = if (scene.autopilotEnabled) ConsoleColors.EmeraldOptimal else ConsoleColors.AmberWarn,
+                        enabled = !controlsLocked,
+                        onClick = { viewModel.toggleAutopilot() },
+                        height = 25.dp
                     )
-                    Text(
-                        text = if (controlsLocked) " LOCKED" else " LOCK",
-                        color = if (controlsLocked) Color.White else ConsoleColors.TextSecondary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                    HardwarePushButton(
+                        label = "TWEAK",
+                        active = manualOpen,
+                        ledColor = ConsoleColors.CyanBright,
+                        enabled = !controlsLocked,
+                        onClick = { viewModel.setManualDrawerOpen(true) },
+                        height = 25.dp
                     )
-                }
-            }
-        }
-
-        // 2. LIVE HEALTH BANNER & REAL-TIME ACTION TICKER
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-                .background(ConsoleColors.PanelBg, RoundedCornerShape(6.dp))
-                .border(1.dp, ConsoleColors.BezelBorder, RoundedCornerShape(6.dp))
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            val healthColor = when (telemetry.healthStatus) {
-                HealthStatus.CRYSTAL_CLEAR -> ConsoleColors.EmeraldOptimal
-                HealthStatus.INPUT_CLIPPING -> ConsoleColors.CrimsonClip
-                HealthStatus.FEEDBACK_SUPPRESSED -> ConsoleColors.AmberWarn
-            }
-            Box(
-                modifier = Modifier
-                    .background(healthColor.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
-                    .border(1.dp, healthColor.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = telemetry.healthStatus.label,
-                    color = healthColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(actionFeed, key = { it.id }) { item ->
-                    Text(
-                        text = "[${item.timestamp}] ${item.message}",
-                        color = ConsoleColors.TextSecondary,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace
+                    HardwarePushButton(
+                        label = if (controlsLocked) "LOCKED" else "LOCK",
+                        active = controlsLocked,
+                        ledColor = ConsoleColors.CrimsonClip,
+                        onClick = { viewModel.toggleControlsLocked() },
+                        height = 25.dp
                     )
                 }
             }
@@ -262,16 +213,16 @@ fun ConsoleScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF2B1317), RoundedCornerShape(6.dp))
-                    .border(1.dp, ConsoleColors.CrimsonClip, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .background(Color(0xFF2B1317), RoundedCornerShape(5.dp))
+                    .border(1.dp, ConsoleColors.CrimsonClip, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = nativeStatus ?: "",
                     color = Color(0xFFFCA5A5),
-                    fontSize = 10.sp,
+                    fontSize = 9.sp,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
@@ -280,8 +231,10 @@ fun ConsoleScreen(
                 Text(
                     text = "RETRY / DISMISS",
                     color = ConsoleColors.CyanBright,
-                    fontSize = 10.sp,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.clickable {
                         viewModel.dismissNativeStatusMessage()
                         viewModel.reconnectUsb()
@@ -290,292 +243,454 @@ fun ConsoleScreen(
             }
         }
 
-        // 3. MAIN WORKSPACE: LEFT ANALYZER + CENTER METERS + RIGHT SOUNDBOARD & MASTER
+        // 2. MAIN 4-BAY PHYSICAL HARDWARE MIXER SURFACE
         Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Left Column: 60fps Dual FFT + A/B Scene Morph & Presets
+            // BAY 1 (Left 43%): Recessed Glass OLED FFT + 7 Rotary DSP Knobs + Scene Morph
             Column(
                 modifier = Modifier
-                    .weight(0.47f)
+                    .weight(0.43f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 SpectrumAnalyzerCanvas(
                     telemetry = telemetry,
-                    modifier = Modifier.weight(1f).fillMaxWidth()
+                    actionFeed = actionFeed,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 )
 
-                // A/B Instant Scene Morph & Presets Strip
-                Column(
+                // 7 Interactive Rotary DSP Knobs (live Autopilot readout + manual drag override)
+                HardwareChassisPanel(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ConsoleColors.PanelBg, RoundedCornerShape(10.dp))
-                        .border(1.dp, ConsoleColors.BezelBorder, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .height(74.dp),
+                    cornerRadius = 7.dp,
+                    showScrews = false
                 ) {
+                    val isAuto = scene.autopilotEnabled
+                    val gainNorm = ((scene.inputTrimDb + 12f) / 24f).coerceIn(0f, 1f)
+                    val dispHpf = if (isAuto) telemetry.activeHpfHz else scene.manualHpfHz
+                    val hpfNorm = ((dispHpf - 60f) / 80f).coerceIn(0f, 1f)
+                    val dispComp = if (isAuto) (abs(telemetry.compGainReductionDb) / 14f).coerceIn(0.25f, 1f) else scene.manualCompAmount
+                    val dispDeEss = if (isAuto) (abs(telemetry.deEsserGainReductionDb) / 9f).coerceIn(0.2f, 1f) else scene.manualDeEsserAmount
+                    val dispRev = if (isAuto) telemetry.activeReverbMix else scene.manualReverbMix
+                    val dispDel = if (isAuto) telemetry.activeDelayMix else scene.manualDelayMix
+                    val dispDbl = if (!scene.vocalDoublerEnabled) 0f else if (isAuto) (0.25f + telemetry.singingConfidence * 0.55f) else scene.manualDoublerAmount
+
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ConsolePresets.all.forEach { preset ->
-                            val selected = scene.name == preset.name
-                            Button(
-                                onClick = { viewModel.applyPreset(preset) },
-                                enabled = !controlsLocked,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (selected) ConsoleColors.CyanAccent else ConsoleColors.SurfaceElevated
-                                ),
-                                shape = RoundedCornerShape(5.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier.weight(1f).height(26.dp)
-                            ) {
-                                Text(
-                                    text = preset.name.uppercase(),
-                                    color = if (selected) Color(0xFF041014) else ConsoleColors.TextSecondary,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                        RotaryDspKnob(
+                            label = "GAIN",
+                            valueNormalized = gainNorm,
+                            valueText = String.format("%+.0fdB", scene.inputTrimDb),
+                            ledColor = ConsoleColors.CyanBright,
+                            enabled = !controlsLocked,
+                            onValueChange = { n ->
+                                viewModel.updateManualParams { it.copy(inputTrimDb = -12f + n * 24f) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        RotaryDspKnob(
+                            label = "HPF",
+                            valueNormalized = hpfNorm,
+                            valueText = "${dispHpf.toInt()}Hz",
+                            ledColor = ConsoleColors.EmeraldOptimal,
+                            enabled = !controlsLocked,
+                            isAutoDriven = isAuto,
+                            onValueChange = { n ->
+                                viewModel.updateManualParams { it.copy(autopilotEnabled = false, manualHpfHz = 60f + n * 80f) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        RotaryDspKnob(
+                            label = "COMP",
+                            valueNormalized = dispComp,
+                            valueText = "${(dispComp * 100).toInt()}%",
+                            ledColor = ConsoleColors.AmberWarn,
+                            enabled = !controlsLocked,
+                            isAutoDriven = isAuto,
+                            onValueChange = { n ->
+                                viewModel.updateManualParams { it.copy(autopilotEnabled = false, manualCompAmount = n) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        RotaryDspKnob(
+                            label = "DE-ESS",
+                            valueNormalized = dispDeEss,
+                            valueText = "${(dispDeEss * 100).toInt()}%",
+                            ledColor = ConsoleColors.AmberWarn,
+                            enabled = !controlsLocked,
+                            isAutoDriven = isAuto,
+                            onValueChange = { n ->
+                                viewModel.updateManualParams { it.copy(autopilotEnabled = false, manualDeEsserAmount = n) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        RotaryDspKnob(
+                            label = "REVERB",
+                            valueNormalized = (dispRev / 0.75f).coerceIn(0f, 1f),
+                            valueText = "${(dispRev * 100).toInt()}%",
+                            ledColor = ConsoleColors.CyanAccent,
+                            enabled = !controlsLocked,
+                            isAutoDriven = isAuto,
+                            onValueChange = { n ->
+                                viewModel.updateManualParams { it.copy(autopilotEnabled = false, manualReverbMix = n * 0.75f) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        RotaryDspKnob(
+                            label = "DELAY",
+                            valueNormalized = (dispDel / 0.55f).coerceIn(0f, 1f),
+                            valueText = "${(dispDel * 100).toInt()}%",
+                            ledColor = ConsoleColors.CyanBright,
+                            enabled = !controlsLocked,
+                            isAutoDriven = isAuto,
+                            onValueChange = { n ->
+                                viewModel.updateManualParams { it.copy(autopilotEnabled = false, manualDelayMix = n * 0.55f) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        RotaryDspKnob(
+                            label = "DOUBL",
+                            valueNormalized = dispDbl,
+                            valueText = if (scene.vocalDoublerEnabled) "${(dispDbl * 100).toInt()}%" else "OFF",
+                            ledColor = ConsoleColors.VioletDoubler,
+                            enabled = !controlsLocked,
+                            isAutoDriven = isAuto,
+                            onTap = { viewModel.toggleVocalDoubler() },
+                            onValueChange = { n ->
+                                viewModel.updateManualParams {
+                                    it.copy(
+                                        autopilotEnabled = false,
+                                        vocalDoublerEnabled = n > 0.02f,
+                                        manualDoublerAmount = n
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Compact Scene Presets & A/B Morph Strip
+                HardwareChassisPanel(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    cornerRadius = 7.dp,
+                    showScrews = false
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val shortNames = listOf("CRYSTAL", "BALLAD", "DANGDUT", "HOST DRY")
+                            ConsolePresets.all.forEachIndexed { idx, preset ->
+                                val selected = scene.name == preset.name
+                                HardwarePushButton(
+                                    label = shortNames[idx],
+                                    active = selected,
+                                    ledColor = ConsoleColors.CyanBright,
+                                    enabled = !controlsLocked,
+                                    onClick = { viewModel.applyPreset(preset) },
+                                    height = 20.dp,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { viewModel.saveSceneA() },
-                            enabled = !controlsLocked,
-                            colors = ButtonDefaults.buttonColors(containerColor = ConsoleColors.SurfaceElevated),
-                            shape = RoundedCornerShape(4.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.height(24.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Text("SET A", color = ConsoleColors.CyanBright, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Slider(
-                            value = morphRatio,
-                            onValueChange = { viewModel.setMorphRatio(it) },
-                            enabled = !controlsLocked,
-                            modifier = Modifier.weight(1f).height(22.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = ConsoleColors.CyanBright,
-                                activeTrackColor = ConsoleColors.CyanAccent
+                            HardwarePushButton(
+                                label = "SET A",
+                                active = morphRatio < 0.05f,
+                                ledColor = ConsoleColors.CyanBright,
+                                enabled = !controlsLocked,
+                                onClick = { viewModel.saveSceneA() },
+                                height = 18.dp
                             )
-                        )
-                        Button(
-                            onClick = { viewModel.saveSceneB() },
-                            enabled = !controlsLocked,
-                            colors = ButtonDefaults.buttonColors(containerColor = ConsoleColors.SurfaceElevated),
-                            shape = RoundedCornerShape(4.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.height(24.dp)
-                        ) {
-                            Text("SET B", color = ConsoleColors.AmberWarn, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Slider(
+                                value = morphRatio,
+                                onValueChange = { viewModel.setMorphRatio(it) },
+                                enabled = !controlsLocked,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(16.dp),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = ConsoleColors.CyanBright,
+                                    activeTrackColor = ConsoleColors.CyanAccent,
+                                    inactiveTrackColor = ConsoleColors.RecessedWell
+                                )
+                            )
+                            HardwarePushButton(
+                                label = "SET B",
+                                active = morphRatio > 0.95f,
+                                ledColor = ConsoleColors.AmberWarn,
+                                enabled = !controlsLocked,
+                                onClick = { viewModel.saveSceneB() },
+                                height = 18.dp
+                            )
                         }
                     }
                 }
             }
 
-            // Center Column: Broadcast LUFS & Peak Meters
+            // BAY 2 (Center-Left 19%): 4 Physical 3D Vertical Channel Faders + dB Scale
+            HardwareChassisPanel(
+                modifier = Modifier
+                    .weight(0.19f)
+                    .fillMaxHeight(),
+                cornerRadius = 8.dp,
+                showScrews = true
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 5.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "FADERS",
+                        color = ConsoleColors.TextPrimary,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        FaderDbScaleRail(modifier = Modifier.fillMaxHeight().width(18.dp))
+
+                        val micNorm = ((scene.inputTrimDb + 24f) / 34f).coerceIn(0f, 1f)
+                        HardwareVerticalFader(
+                            label = "MIC",
+                            valueNormalized = micNorm,
+                            valueReadout = String.format("%+.0fdB", scene.inputTrimDb),
+                            accentColor = ConsoleColors.CyanBright,
+                            enabled = !controlsLocked,
+                            onValueChange = { n ->
+                                viewModel.updateManualParams { it.copy(inputTrimDb = -24f + n * 34f) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        val revVal = if (scene.autopilotEnabled) telemetry.activeReverbMix else scene.manualReverbMix
+                        HardwareVerticalFader(
+                            label = "FX",
+                            valueNormalized = (revVal / 0.75f).coerceIn(0f, 1f),
+                            valueReadout = "${(revVal * 100).toInt()}%",
+                            accentColor = ConsoleColors.VioletDoubler,
+                            enabled = !controlsLocked,
+                            onValueChange = { n ->
+                                viewModel.updateManualParams { it.copy(autopilotEnabled = false, manualReverbMix = n * 0.75f) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        HardwareVerticalFader(
+                            label = "BGM",
+                            valueNormalized = (sbGain / 1.25f).coerceIn(0f, 1f),
+                            valueReadout = "${(sbGain * 100).toInt()}%",
+                            accentColor = ConsoleColors.AmberWarn,
+                            enabled = !controlsLocked,
+                            onValueChange = { n -> viewModel.setSoundboardMasterGain(n * 1.25f) },
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        HardwareVerticalFader(
+                            label = "MST",
+                            valueNormalized = (masterGain / 1.35f).coerceIn(0f, 1f),
+                            valueReadout = "${(masterGain * 100).toInt()}%",
+                            accentColor = ConsoleColors.EmeraldOptimal,
+                            enabled = !controlsLocked,
+                            onValueChange = { n -> viewModel.setMasterOutputGain(n * 1.35f) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // BAY 3 (Center-Right 12%): Segmented LED VU Ladder Meters + LUFS
             BroadcastMetersPanel(
                 telemetry = telemetry,
                 modifier = Modifier
-                    .weight(0.16f)
+                    .weight(0.12f)
                     .fillMaxHeight()
             )
 
-            // Right Column: 8-Pad Soundboard + Session Recorder + Master Section
+            // BAY 4 (Right 26%): 8-Pad Soundboard + Hardware Master Transport & Recorder
             Column(
                 modifier = Modifier
-                    .weight(0.37f)
+                    .weight(0.26f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 SoundboardPanel(
                     pads = pads,
                     playingMask = telemetry.soundboardPlayingMask,
-                    soundboardMasterGain = sbGain,
                     controlsLocked = controlsLocked,
                     onTriggerPad = { viewModel.triggerOrStopPad(it) },
                     onToggleLoop = { viewModel.togglePadLoop(it) },
                     onFadeOutAll = { viewModel.fadeOutAllPads() },
-                    onMasterGainChange = { viewModel.setSoundboardMasterGain(it) },
                     onImportAudioClick = onRequestImportPadAudio,
                     onCustomizePad = { idx, lbl, col -> viewModel.updatePadCustomization(idx, lbl, col) },
-                    modifier = Modifier.weight(1f).fillMaxWidth()
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 )
 
-                // Master & Session Recorder Strip
-                Row(
+                // Hardware Transport & Master Pushbutton Deck
+                HardwareChassisPanel(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(106.dp)
-                        .background(ConsoleColors.PanelBg, RoundedCornerShape(10.dp))
-                        .border(1.dp, ConsoleColors.BezelBorder, RoundedCornerShape(10.dp))
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .height(94.dp),
+                    cornerRadius = 8.dp,
+                    showScrews = true
                 ) {
-                    // Left half: Master Fader + Doubler + Tap Tempo
+                    val isHostDry = scene.name == ConsolePresets.HostTalkDry.name && !scene.autopilotEnabled
+                    val mins = recorder.elapsedSeconds / 60
+                    val secs = recorder.elapsedSeconds % 60
+                    val timeText = String.format("%02d:%02d", mins, secs)
+
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 7.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
+                        // Row 1: HOST DRY + DOUBLER + TAP BPM
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            HardwarePushButton(
+                                label = "HOST DRY",
+                                active = isHostDry,
+                                ledColor = ConsoleColors.EmeraldOptimal,
+                                enabled = !controlsLocked,
+                                onClick = { viewModel.toggleHostDryMode() },
+                                modifier = Modifier.weight(1f),
+                                height = 24.dp
+                            )
+                            HardwarePushButton(
+                                label = "DOUBLER",
+                                active = scene.vocalDoublerEnabled,
+                                ledColor = ConsoleColors.VioletDoubler,
+                                enabled = !controlsLocked,
+                                onClick = { viewModel.toggleVocalDoubler() },
+                                modifier = Modifier.weight(1f),
+                                height = 24.dp
+                            )
+                            HardwarePushButton(
+                                label = "TAP ${scene.delayBpm.toInt()}",
+                                active = false,
+                                ledColor = ConsoleColors.CyanBright,
+                                enabled = !controlsLocked,
+                                onClick = { viewModel.tapTempo() },
+                                inactiveTextColor = ConsoleColors.CyanBright,
+                                modifier = Modifier.weight(1f),
+                                height = 24.dp
+                            )
+                        }
+
+                        // Row 2: REC / Format + FILES + VOCAL MUTE
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "MASTER OUT ${(masterGain * 100).toInt()}%",
-                                color = ConsoleColors.TextPrimary,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
-                            )
-                            Text(
-                                text = "${scene.delayBpm.toInt()} BPM",
-                                color = ConsoleColors.CyanBright,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        Slider(
-                            value = masterGain,
-                            onValueChange = { viewModel.setMasterOutputGain(it) },
-                            valueRange = 0f..1.35f,
-                            enabled = !controlsLocked,
-                            modifier = Modifier.height(22.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = ConsoleColors.EmeraldOptimal,
-                                activeTrackColor = ConsoleColors.EmeraldOptimal
-                            )
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(
-                                onClick = { viewModel.toggleVocalDoubler() },
-                                enabled = !controlsLocked,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (scene.vocalDoublerEnabled) ConsoleColors.VioletDoubler else ConsoleColors.SurfaceElevated
-                                ),
-                                shape = RoundedCornerShape(5.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.weight(1f).height(26.dp)
+                            Column(
+                                modifier = Modifier.weight(1.1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Text("DOUBLER", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Button(
-                                onClick = { viewModel.tapTempo() },
-                                enabled = !controlsLocked,
-                                colors = ButtonDefaults.buttonColors(containerColor = ConsoleColors.SurfaceElevated),
-                                shape = RoundedCornerShape(5.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.weight(1f).height(26.dp)
-                            ) {
-                                Text("TAP TEMPO", color = ConsoleColors.CyanBright, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
-                    // Middle: 24-bit WAV / M4A Session Recorder
-                    Column(
-                        modifier = Modifier.width(126.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        val mins = recorder.elapsedSeconds / 60
-                        val secs = recorder.elapsedSeconds % 60
-                        val timeText = String.format("%02d:%02d", mins, secs)
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = recorder.selectedFormat.label,
-                                color = ConsoleColors.TextSecondary,
-                                fontSize = 9.sp,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.clickable(enabled = !recorder.isRecording && !controlsLocked) {
-                                    val next = if (recorder.selectedFormat == RecordingFormat.WAV_24BIT) {
-                                        RecordingFormat.M4A_AAC
-                                    } else {
-                                        RecordingFormat.WAV_24BIT
-                                    }
-                                    viewModel.setRecordingFormat(next)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (recorder.selectedFormat == RecordingFormat.WAV_24BIT) "24b WAV" else "AAC M4A",
+                                        color = ConsoleColors.TextSecondary,
+                                        fontSize = 8.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.clickable(enabled = !recorder.isRecording && !controlsLocked) {
+                                            val next = if (recorder.selectedFormat == RecordingFormat.WAV_24BIT) {
+                                                RecordingFormat.M4A_AAC
+                                            } else {
+                                                RecordingFormat.WAV_24BIT
+                                            }
+                                            viewModel.setRecordingFormat(next)
+                                        }
+                                    )
+                                    Text(
+                                        text = timeText,
+                                        color = if (recorder.isRecording) ConsoleColors.CrimsonClip else ConsoleColors.TextPrimary,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
-                            )
-                            Text(
-                                text = timeText,
-                                color = if (recorder.isRecording) ConsoleColors.CrimsonClip else ConsoleColors.TextPrimary,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        Button(
-                            onClick = { viewModel.toggleRecording() },
-                            enabled = !controlsLocked,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (recorder.isRecording) ConsoleColors.CrimsonClip else Color(0xFF231318)
-                            ),
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.fillMaxWidth().height(30.dp)
-                        ) {
-                            Icon(Icons.Default.FiberManualRecord, contentDescription = "Rec", tint = Color.White, modifier = Modifier.height(12.dp))
-                            Text(
-                                text = if (recorder.isRecording) " STOP REC" else " REC SESSION",
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Button(
-                            onClick = { viewModel.setRecordingsDialogOpen(true) },
-                            colors = ButtonDefaults.buttonColors(containerColor = ConsoleColors.SurfaceElevated),
-                            shape = RoundedCornerShape(5.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.fillMaxWidth().height(24.dp)
-                        ) {
-                            Icon(Icons.Default.Folder, contentDescription = "Files", tint = ConsoleColors.TextSecondary, modifier = Modifier.height(11.dp))
-                            Text(" FILES (${recorder.recordings.size})", color = ConsoleColors.TextSecondary, fontSize = 9.sp)
-                        }
-                    }
+                                HardwarePushButton(
+                                    label = if (recorder.isRecording) "STOP REC" else "REC",
+                                    active = recorder.isRecording,
+                                    ledColor = ConsoleColors.CrimsonClip,
+                                    enabled = !controlsLocked,
+                                    onClick = { viewModel.toggleRecording() },
+                                    inactiveTextColor = Color(0xFFFCA5A5),
+                                    height = 30.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
 
-                    // Right: Large Master Vocal Mute Switch
-                    Button(
-                        onClick = { viewModel.toggleVocalMute() },
-                        enabled = !controlsLocked,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (vocalMute) ConsoleColors.CrimsonClip else Color(0xFF1A2230)
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(4.dp),
-                        modifier = Modifier.width(78.dp).fillMaxHeight()
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Default.MicOff,
-                                contentDescription = "Vocal Mute",
-                                tint = if (vocalMute) Color.White else ConsoleColors.CrimsonClip,
-                                modifier = Modifier.height(22.dp)
+                            HardwarePushButton(
+                                label = "FILES (${recorder.recordings.size})",
+                                active = recorder.playingPath != null,
+                                ledColor = ConsoleColors.CyanBright,
+                                onClick = { viewModel.setRecordingsDialogOpen(true) },
+                                modifier = Modifier.weight(0.95f),
+                                height = 44.dp
                             )
-                            Text(
-                                text = if (vocalMute) "MUTED" else "VOCAL\nMUTE",
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                lineHeight = 12.sp
+
+                            HardwarePushButton(
+                                label = if (vocalMute) "MUTED" else "MUTE",
+                                active = vocalMute,
+                                ledColor = ConsoleColors.CrimsonClip,
+                                enabled = !controlsLocked,
+                                onClick = { viewModel.toggleVocalMute() },
+                                inactiveTextColor = ConsoleColors.CrimsonClip,
+                                modifier = Modifier.weight(0.95f),
+                                height = 44.dp
                             )
                         }
                     }
@@ -595,6 +710,11 @@ fun ConsoleScreen(
     if (recordingsOpen) {
         RecordingsListDialog(
             recordings = recorder.recordings,
+            playingPath = recorder.playingPath,
+            playbackProgress = recorder.playbackProgress,
+            lastExportStatus = recorder.lastExportStatus,
+            onTogglePlay = { viewModel.togglePlayRecording(it) },
+            onShare = { viewModel.shareRecording(context, it) },
             onDelete = { viewModel.deleteRecording(it) },
             onDismiss = { viewModel.setRecordingsDialogOpen(false) }
         )
@@ -605,23 +725,27 @@ fun ConsoleScreen(
 private fun TelemetryMetric(label: String, value: String, color: Color) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = label,
             color = ConsoleColors.TextMuted,
-            fontSize = 9.sp,
-            fontFamily = FontFamily.Monospace
+            fontSize = 8.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false
         )
         Text(
             text = value,
             color = color,
             style = TextStyle(
-                fontSize = 11.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
                 fontFeatureSettings = "tnum"
-            )
+            ),
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

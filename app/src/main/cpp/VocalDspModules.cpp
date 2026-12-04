@@ -406,7 +406,12 @@ void VocalDspChain::processBlock(const float* monoIn,
 
         const float activeRevMix = reverbMixSmoother_.process(targetRevMix) * duckFactor;
         const float activeDelMix = delayMixSmoother_.process(targetDelMix) * duckFactor;
-        const float activeDblMix = doublerMixSmoother_.process(params_.vocalDoublerEnabled ? (params_.autopilotEnabled ? (0.04f + 0.16f * speechSingingScore_) : 0.22f) : 0.0f);
+        const float manualDblTarget = clampf(params_.manualDoublerAmount * 0.40f, 0.0f, 0.40f);
+        const float activeDblMix = doublerMixSmoother_.process(
+            params_.vocalDoublerEnabled
+                ? (params_.autopilotEnabled ? (0.04f + 0.16f * speechSingingScore_) : manualDblTarget)
+                : 0.0f
+        );
 
         float revL = 0.0f, revR = 0.0f;
         reverb_.process(x, revL, revR, 0.72f, 0.36f);

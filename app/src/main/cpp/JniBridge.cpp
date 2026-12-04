@@ -57,6 +57,7 @@ Java_com_vocalcore_console_audio_NativeDspBridge_nativeUpdateControls(
         jfloat manualCompAmount,
         jfloat manualReverbMix,
         jfloat manualDelayMix,
+        jfloat manualDoublerAmount,
         jfloat delayBpm,
         jfloatArray manualEqDbArray) {
     if (!gEngine) return;
@@ -73,6 +74,7 @@ Java_com_vocalcore_console_audio_NativeDspBridge_nativeUpdateControls(
     p.manualCompAmount = manualCompAmount;
     p.manualReverbMix = manualReverbMix;
     p.manualDelayMix = manualDelayMix;
+    p.manualDoublerAmount = manualDoublerAmount;
     p.delayBpm = delayBpm;
 
     if (manualEqDbArray != nullptr && env->GetArrayLength(manualEqDbArray) >= 6) {
@@ -153,6 +155,18 @@ Java_com_vocalcore_console_audio_NativeDspBridge_nativeDrainRecordedAudio(JNIEnv
     const size_t drained = gEngine->recorder().drainInterleaved(ptr, static_cast<size_t>(len));
     env->ReleaseFloatArrayElements(outBuffer, ptr, 0);
     return static_cast<jint>(drained);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_vocalcore_console_audio_NativeDspBridge_nativeFinalizeWavFile(JNIEnv* env,
+                                                                       jobject,
+                                                                       jstring filePath) {
+    if (filePath == nullptr) return JNI_FALSE;
+    const char* pathChars = env->GetStringUTFChars(filePath, nullptr);
+    if (pathChars == nullptr) return JNI_FALSE;
+    const bool ok = vocalcore::WavRecorderRing::finalizeWav24Header(pathChars, 48000, 2);
+    env->ReleaseStringUTFChars(filePath, pathChars);
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 /**

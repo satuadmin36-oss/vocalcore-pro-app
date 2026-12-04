@@ -13,6 +13,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -28,75 +33,89 @@ import com.vocalcore.console.audio.DspTelemetrySnapshot
 import com.vocalcore.console.ui.theme.ConsoleColors
 import kotlin.math.abs
 
+/**
+ * Hardware Segmented LED VU Ladder Meters & ITU-R BS.1770-4 Broadcast LUFS Panel.
+ */
 @Composable
 fun BroadcastMetersPanel(
     telemetry: DspTelemetrySnapshot,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .background(ConsoleColors.PanelBg, RoundedCornerShape(10.dp))
-            .border(1.dp, ConsoleColors.BezelBorder, RoundedCornerShape(10.dp))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    HardwareChassisPanel(
+        modifier = modifier,
+        cornerRadius = 8.dp,
+        showScrews = true
     ) {
-        Text(
-            text = "BROADCAST METERS",
-            color = ConsoleColors.TextPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.6.sp
-        )
-
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            VerticalMeterBar(
-                label = "IN",
-                valueText = "${telemetry.inputPeakDbfs.toInt()}",
-                normalized = ((telemetry.inputPeakDbfs + 60f) / 60f).coerceIn(0f, 1f),
-                barColor = if (telemetry.inputPeakDbfs > -1.5f) ConsoleColors.CrimsonClip else ConsoleColors.CyanAccent,
-                modifier = Modifier.weight(1f)
-            )
-            VerticalMeterBar(
-                label = "OUT",
-                valueText = "${telemetry.outputPeakDbfs.toInt()}",
-                normalized = ((telemetry.outputPeakDbfs + 60f) / 60f).coerceIn(0f, 1f),
-                barColor = if (telemetry.outputPeakDbfs > -0.6f) ConsoleColors.AmberWarn else ConsoleColors.EmeraldOptimal,
-                modifier = Modifier.weight(1f)
-            )
-            VerticalMeterBar(
-                label = "GR",
-                valueText = "${telemetry.compGainReductionDb.toInt()}",
-                normalized = (abs(telemetry.compGainReductionDb) / 18f).coerceIn(0f, 1f),
-                barColor = ConsoleColors.AmberWarn,
-                topDown = true,
-                modifier = Modifier.weight(1f)
-            )
-            VerticalLufsMeterBar(
-                label = "LUFS",
-                shortTermLufs = telemetry.shortTermLufs,
-                integratedLufs = telemetry.integratedLufs,
-                modifier = Modifier.weight(1.15f)
-            )
-        }
-
-        // Numeric LUFS & De-Esser Summary Strip
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(ConsoleColors.ChassisBg, RoundedCornerShape(6.dp))
-                .border(1.dp, Color(0xFF1A2230), RoundedCornerShape(6.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+                .fillMaxHeight()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            MeterReadoutRow("SHORT LUFS", String.format("%.1f", telemetry.shortTermLufs), ConsoleColors.CyanBright)
-            MeterReadoutRow("INTEG LUFS", String.format("%.1f", telemetry.integratedLufs), ConsoleColors.EmeraldOptimal)
-            MeterReadoutRow("DE-ESSER", String.format("%.1fdB", telemetry.deEsserGainReductionDb), ConsoleColors.AmberWarn)
-            MeterReadoutRow("AGC GAIN", String.format("%+.1fdB", telemetry.agcGainDb), ConsoleColors.TextSecondary)
+            Text(
+                text = "VU / LUFS",
+                color = ConsoleColors.TextPrimary,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = 0.6.sp,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(ConsoleColors.RecessedWell, RoundedCornerShape(5.dp))
+                    .border(1.dp, ConsoleColors.BezelBorder, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                SegmentedLedMeterBar(
+                    label = "IN",
+                    valueText = "${telemetry.inputPeakDbfs.toInt()}",
+                    normalized = ((telemetry.inputPeakDbfs + 60f) / 60f).coerceIn(0f, 1f),
+                    useAmberPalette = false,
+                    modifier = Modifier.weight(1f)
+                )
+                SegmentedLedMeterBar(
+                    label = "OUT",
+                    valueText = "${telemetry.outputPeakDbfs.toInt()}",
+                    normalized = ((telemetry.outputPeakDbfs + 60f) / 60f).coerceIn(0f, 1f),
+                    useAmberPalette = false,
+                    modifier = Modifier.weight(1f)
+                )
+                SegmentedLedMeterBar(
+                    label = "GR",
+                    valueText = "${telemetry.compGainReductionDb.toInt()}",
+                    normalized = (abs(telemetry.compGainReductionDb) / 18f).coerceIn(0f, 1f),
+                    useAmberPalette = true,
+                    topDown = true,
+                    modifier = Modifier.weight(1f)
+                )
+                SegmentedLufsLedBar(
+                    label = "LUF",
+                    shortTermLufs = telemetry.shortTermLufs,
+                    integratedLufs = telemetry.integratedLufs,
+                    modifier = Modifier.weight(1.05f)
+                )
+            }
+
+            // Compact Numeric LUFS & De-Esser Readout
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ConsoleColors.OledGlassBg, RoundedCornerShape(4.dp))
+                    .border(1.dp, Color(0xFF1A2230), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                MeterReadoutRow("SHORT", String.format("%.1f", telemetry.shortTermLufs), ConsoleColors.CyanBright)
+                MeterReadoutRow("INTEG", String.format("%.1f", telemetry.integratedLufs), ConsoleColors.EmeraldOptimal)
+                MeterReadoutRow("DE-ESS", String.format("%.1f", telemetry.deEsserGainReductionDb), ConsoleColors.AmberWarn)
+            }
         }
     }
 }
@@ -111,145 +130,183 @@ private fun MeterReadoutRow(label: String, value: String, valueColor: Color) {
         Text(
             text = label,
             color = ConsoleColors.TextMuted,
-            fontSize = 9.sp,
-            fontFamily = FontFamily.Monospace
+            fontSize = 7.5.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false
         )
         Text(
             text = value,
             color = valueColor,
             style = TextStyle(
-                fontSize = 10.sp,
+                fontSize = 8.5.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
                 fontFeatureSettings = "tnum"
-            )
+            ),
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
 
 @Composable
-private fun VerticalMeterBar(
+private fun SegmentedLedMeterBar(
     label: String,
     valueText: String,
     normalized: Float,
-    barColor: Color,
+    useAmberPalette: Boolean,
     topDown: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    var peakHold by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(normalized) {
+        peakHold = if (normalized >= peakHold) {
+            normalized
+        } else {
+            (peakHold - 0.025f).coerceAtLeast(normalized)
+        }
+    }
+
     Column(
         modifier = modifier.fillMaxHeight(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = label,
             color = ConsoleColors.TextSecondary,
-            fontSize = 9.sp,
+            fontSize = 7.5.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false
         )
         Canvas(
             modifier = Modifier
                 .weight(1f)
-                .width(14.dp)
+                .width(12.dp)
         ) {
-            if (size.width <= 4f || size.height <= 4f) return@Canvas
-            val padX = 1.dp.toPx()
-            val barW = (size.width - padX * 2f).coerceAtLeast(1f)
-            drawRoundRect(
-                color = ConsoleColors.ChassisBg,
-                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-            )
-            val fillH = (size.height * normalized).coerceIn(0f, size.height)
-            val topY = if (topDown) 0f else (size.height - fillH).coerceAtLeast(0f)
-            drawRoundRect(
-                color = barColor,
-                topLeft = Offset(padX, topY),
-                size = Size(barW, fillH),
-                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-            )
+            if (size.width <= 4f || size.height <= 12f) return@Canvas
+            val totalSegs = 16
+            val gap = 2f
+            val segH = ((size.height - gap * (totalSegs - 1)) / totalSegs).coerceAtLeast(1f)
+            val litCount = (normalized * totalSegs).toInt().coerceIn(0, totalSegs)
+            val peakSeg = ((peakHold * (totalSegs - 1)).toInt()).coerceIn(0, totalSegs - 1)
+            val segW = (size.width - 2f).coerceAtLeast(1f)
+
+            for (i in 0 until totalSegs) {
+                val segIndexFromStart = i
+                val y = if (topDown) {
+                    i * (segH + gap)
+                } else {
+                    (totalSegs - 1 - i) * (segH + gap)
+                }
+                val isLit = segIndexFromStart < litCount
+                val isPeak = !topDown && peakHold > 0.04f && segIndexFromStart == peakSeg
+
+                val activeColor = when {
+                    useAmberPalette -> if (i >= 12) ConsoleColors.CrimsonClip else ConsoleColors.AmberWarn
+                    i >= 13 -> ConsoleColors.CrimsonClip
+                    i >= 10 -> ConsoleColors.AmberWarn
+                    else -> ConsoleColors.LedGreen
+                }
+                val dimColor = activeColor.copy(alpha = 0.14f)
+
+                drawRoundRect(
+                    color = if (isLit || isPeak) activeColor else dimColor,
+                    topLeft = Offset(1f, y.coerceIn(0f, (size.height - segH).coerceAtLeast(0f))),
+                    size = Size(segW, segH),
+                    cornerRadius = CornerRadius(1.5f, 1.5f)
+                )
+            }
         }
         Text(
             text = valueText,
             color = ConsoleColors.TextPrimary,
             style = TextStyle(
-                fontSize = 9.sp,
+                fontSize = 7.5.sp,
                 fontFamily = FontFamily.Monospace,
                 fontFeatureSettings = "tnum"
-            )
+            ),
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
 
 @Composable
-private fun VerticalLufsMeterBar(
+private fun SegmentedLufsLedBar(
     label: String,
     shortTermLufs: Float,
     integratedLufs: Float,
     modifier: Modifier = Modifier
 ) {
     val normShort = ((shortTermLufs + 42f) / 42f).coerceIn(0f, 1f)
-    val normTargetLow = ((-16f + 42f) / 42f)
-    val normTargetHigh = ((-12f + 42f) / 42f)
     val inSweetSpot = shortTermLufs in -16.5f..-11.5f
 
     Column(
         modifier = modifier.fillMaxHeight(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = label,
             color = ConsoleColors.CyanBright,
-            fontSize = 9.sp,
+            fontSize = 7.5.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false
         )
         Canvas(
             modifier = Modifier
                 .weight(1f)
-                .width(18.dp)
+                .width(13.dp)
         ) {
-            if (size.width <= 6f || size.height <= 6f) return@Canvas
-            val padX = 2.dp.toPx()
-            val barW = (size.width - padX * 2f).coerceAtLeast(1f)
-            drawRoundRect(
-                color = ConsoleColors.ChassisBg,
-                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-            )
-            // Highlight -14 LUFS sweet spot zone (-16 to -12)
-            val sweetTop = (size.height * (1f - normTargetHigh)).coerceIn(0f, size.height)
-            val sweetBot = (size.height * (1f - normTargetLow)).coerceIn(sweetTop, size.height)
-            drawRect(
-                color = ConsoleColors.EmeraldOptimal.copy(alpha = 0.25f),
-                topLeft = Offset(0f, sweetTop),
-                size = Size(size.width, (sweetBot - sweetTop).coerceAtLeast(0f))
-            )
-            val fillH = (size.height * normShort).coerceIn(0f, size.height)
-            drawRoundRect(
-                color = if (inSweetSpot) ConsoleColors.EmeraldOptimal else ConsoleColors.CyanBright,
-                topLeft = Offset(padX, (size.height - fillH).coerceAtLeast(0f)),
-                size = Size(barW, fillH),
-                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-            )
-            // -14 LUFS target hairline
+            if (size.width <= 4f || size.height <= 12f) return@Canvas
+            val totalSegs = 16
+            val gap = 2f
+            val segH = ((size.height - gap * (totalSegs - 1)) / totalSegs).coerceAtLeast(1f)
+            val litCount = (normShort * totalSegs).toInt().coerceIn(0, totalSegs)
+            val segW = (size.width - 2f).coerceAtLeast(1f)
+
+            for (i in 0 until totalSegs) {
+                val y = (totalSegs - 1 - i) * (segH + gap)
+                val isLit = i < litCount
+                val segColor = when {
+                    i >= 13 -> ConsoleColors.CrimsonClip
+                    i in 9..11 -> if (inSweetSpot) ConsoleColors.EmeraldOptimal else ConsoleColors.CyanBright
+                    else -> ConsoleColors.CyanAccent
+                }
+                drawRoundRect(
+                    color = if (isLit) segColor else segColor.copy(alpha = 0.14f),
+                    topLeft = Offset(1f, y.coerceIn(0f, (size.height - segH).coerceAtLeast(0f))),
+                    size = Size(segW, segH),
+                    cornerRadius = CornerRadius(1.5f, 1.5f)
+                )
+            }
+
+            // -14 LUFS broadcast target hairline
             val targetY = (size.height * (1f - ((-14f + 42f) / 42f))).coerceIn(0f, size.height)
             drawLine(
                 color = Color.White,
                 start = Offset(0f, targetY),
                 end = Offset(size.width, targetY),
-                strokeWidth = 2f
+                strokeWidth = 1.6f
             )
         }
         Text(
             text = "${integratedLufs.toInt()}",
             color = ConsoleColors.EmeraldOptimal,
             style = TextStyle(
-                fontSize = 9.sp,
+                fontSize = 7.5.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
                 fontFeatureSettings = "tnum"
-            )
+            ),
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

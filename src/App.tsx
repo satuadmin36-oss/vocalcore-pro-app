@@ -1,17 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   Code2,
   Copy,
+  Download,
+  Folder,
   FolderOpen,
   Lock,
   LockOpen,
   Mic,
   MicOff,
+  Play,
   Radio,
   Repeat,
+  Share2,
   Sliders,
   Square,
+  Trash2,
   Usb,
   X,
 } from 'lucide-react';
@@ -23,6 +29,16 @@ interface PadItem {
   label: string;
   color: string;
   loop: boolean;
+}
+
+interface DemoRecording {
+  id: string;
+  name: string;
+  formatLabel: string;
+  durationSec: number;
+  sizeKb: number;
+  dateLabel: string;
+  blobUrl: string;
 }
 
 const INITIAL_PADS: PadItem[] = [
@@ -38,11 +54,15 @@ const INITIAL_PADS: PadItem[] = [
 
 interface ScenePreset {
   name: string;
+  shortLabel: string;
   autopilot: boolean;
   doubler: boolean;
   hpfHz: number;
+  compAmount: number;
+  deEsserAmount: number;
   reverbMix: number;
   delayMix: number;
+  doublerAmount: number;
   bpm: number;
   eqDb: number[];
 }
@@ -50,47 +70,64 @@ interface ScenePreset {
 const PRESETS: ScenePreset[] = [
   {
     name: 'Autopilot Studio Crystal',
+    shortLabel: 'CRYSTAL',
     autopilot: true,
     doubler: true,
     hpfHz: 92,
+    compAmount: 0.55,
+    deEsserAmount: 0.55,
     reverbMix: 0.26,
     delayMix: 0.11,
+    doublerAmount: 0.55,
     bpm: 120,
     eqDb: [0.6, -3.1, -0.8, 0.9, 2.4, 1.9],
   },
   {
     name: 'Ballad Hall',
+    shortLabel: 'BALLAD',
     autopilot: false,
     doubler: true,
     hpfHz: 85,
+    compAmount: 0.62,
+    deEsserAmount: 0.6,
     reverbMix: 0.44,
     delayMix: 0.2,
+    doublerAmount: 0.68,
     bpm: 78,
     eqDb: [2.0, -2.0, 0.0, 1.0, 2.0, 2.8],
   },
   {
     name: 'Pop/Dangdut Bright',
+    shortLabel: 'DANGDUT',
     autopilot: false,
     doubler: true,
     hpfHz: 98,
+    compAmount: 0.72,
+    deEsserAmount: 0.68,
     reverbMix: 0.3,
     delayMix: 0.22,
+    doublerAmount: 0.62,
     bpm: 132,
     eqDb: [-0.5, -3.5, 0.5, 1.6, 3.8, 3.5],
   },
   {
     name: 'Host Talk Dry',
+    shortLabel: 'HOST DRY',
     autopilot: false,
     doubler: false,
     hpfHz: 105,
+    compAmount: 0.65,
+    deEsserAmount: 0.5,
     reverbMix: 0.02,
     delayMix: 0.0,
+    doublerAmount: 0.0,
     bpm: 120,
     eqDb: [-1.5, -3.0, -1.0, 1.0, 2.8, 1.2],
   },
 ];
 
 const EQ_BAND_LABELS = ['110Hz', '290Hz', '650Hz', '1.8kHz', '3.2kHz', '10.5kHz'];
+const FADER_DB_SCALE = ['+10', '+5', '0', '-5', '-10', '-20', '-40', '-∞'];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<'console' | 'source'>('console');
@@ -102,9 +139,13 @@ export default function App() {
   const [simMode, setSimMode] = useState<'singing' | 'speech' | 'feedback'>('singing');
   const [activePresetName, setActivePresetName] = useState(PRESETS[0].name);
   const [eqDb, setEqDb] = useState<number[]>(PRESETS[0].eqDb);
+  const [inputTrimDb, setInputTrimDb] = useState(0);
   const [hpfHz, setHpfHz] = useState(92);
+  const [compAmount, setCompAmount] = useState(0.55);
+  const [deEsserAmount, setDeEsserAmount] = useState(0.55);
   const [reverbMix, setReverbMix] = useState(0.26);
   const [delayMix, setDelayMix] = useState(0.11);
+  const [doublerAmount, setDoublerAmount] = useState(0.55);
   const [bpm, setBpm] = useState(120);
   const [masterGain, setMasterGain] = useState(0.9);
   const [sbMasterGain, setSbMasterGain] = useState(0.78);
@@ -115,10 +156,24 @@ export default function App() {
   const [pads, setPads] = useState<PadItem[]>(INITIAL_PADS);
   const [playingMask, setPlayingMask] = useState(0);
   const [manualOpen, setManualOpen] = useState(false);
+  const [recordingsOpen, setRecordingsOpen] = useState(false);
 
   const [isRecording, setIsRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [recFormat, setRecFormat] = useState<'WAV' | 'M4A'>('WAV');
+  const [recordings, setRecordings] = useState<DemoRecording[]>(() => [
+    {
+      id: 'init-demo',
+      name: 'VocalCore_IisNdu_StudioCheck.wav',
+      formatLabel: '24-bit / 48kHz WAV',
+      durationSec: 4,
+      sizeKb: 1152,
+      dateLabel: 'Ready',
+      blobUrl: createSynthesizedWavUrl(4),
+    },
+  ]);
+  const [playingRecId, setPlayingRecId] = useState<string | null>(null);
+  const [playbackProgress, setPlaybackProgress] = useState(0);
 
   const [actionFeed, setActionFeed] = useState<string[]>([
     'Auto-Gate locked at -52dB · HPF 92Hz',
@@ -147,21 +202,33 @@ export default function App() {
     notchFreqs: [],
   });
 
-  // Source inspector state
   const [selectedFile, setSelectedFile] = useState<ProjectSourceFile>(ANDROID_PROJECT_FILES[0]);
   const [fileFilter, setFileFilter] = useState<'ALL' | ProjectSourceFile['group']>('ALL');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [ownerAvatarUrl, setOwnerAvatarUrl] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('vocalcore_iisndu_avatar');
+    } catch {
+      return null;
+    }
+  });
 
   const engineRef = useRef<WebConsoleAudioEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ownerEqCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const ownerPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const importTargetPadRef = useRef<number>(-1);
   const tapTimesRef = useRef<number[]>([]);
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     const engine = new WebConsoleAudioEngine();
     engineRef.current = engine;
-    return () => engine.dispose();
+    return () => {
+      engine.dispose();
+      audioPlayerRef.current?.pause();
+    };
   }, []);
 
   useEffect(() => {
@@ -170,15 +237,15 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [isRecording]);
 
-  // 60fps animation loop for FFT Spectrum + Broadcast Metering
   useEffect(() => {
     let raf = 0;
     const tick = () => {
       const engine = engineRef.current;
       if (engine) {
+        const effectiveMute = vocalMute || playingRecId !== null;
         const snap = engine.sampleTelemetry({
           autopilot,
-          vocalMute,
+          vocalMute: effectiveMute,
           eqDb,
           hpfHz,
           reverbMix,
@@ -188,12 +255,13 @@ export default function App() {
         setTelemetry(snap);
         setPlayingMask(engine.getPlayingMask());
         drawSpectrum(canvasRef.current, snap);
+        drawOwnerEqualizer(ownerEqCanvasRef.current, snap);
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [autopilot, vocalMute, eqDb, hpfHz, reverbMix, delayMix, simMode]);
+  }, [autopilot, vocalMute, playingRecId, eqDb, hpfHz, reverbMix, delayMix, simMode]);
 
   const pushAction = (msg: string) => {
     setActionFeed((prev) => [msg, ...prev].slice(0, 8));
@@ -216,11 +284,23 @@ export default function App() {
     setAutopilot(preset.autopilot);
     setDoubler(preset.doubler);
     setHpfHz(preset.hpfHz);
+    setCompAmount(preset.compAmount);
+    setDeEsserAmount(preset.deEsserAmount);
     setReverbMix(preset.reverbMix);
     setDelayMix(preset.delayMix);
+    setDoublerAmount(preset.doublerAmount);
     setBpm(preset.bpm);
     setEqDb(preset.eqDb);
     pushAction(`Preset Loaded: ${preset.name}`);
+  };
+
+  const handleToggleHostDry = () => {
+    if (controlsLocked) return;
+    if (activePresetName === 'Host Talk Dry' && !autopilot) {
+      handleApplyPreset(PRESETS[0]);
+    } else {
+      handleApplyPreset(PRESETS[3]);
+    }
   };
 
   const handleMorphChange = (t: number) => {
@@ -229,8 +309,11 @@ export default function App() {
     const lerp = (x: number, y: number) => x + (y - x) * t;
     setAutopilot(t < 0.05 ? sceneA.autopilot : t > 0.95 ? sceneB.autopilot : false);
     setHpfHz(Math.round(lerp(sceneA.hpfHz, sceneB.hpfHz)));
+    setCompAmount(lerp(sceneA.compAmount, sceneB.compAmount));
+    setDeEsserAmount(lerp(sceneA.deEsserAmount, sceneB.deEsserAmount));
     setReverbMix(lerp(sceneA.reverbMix, sceneB.reverbMix));
     setDelayMix(lerp(sceneA.delayMix, sceneB.delayMix));
+    setDoublerAmount(lerp(sceneA.doublerAmount, sceneB.doublerAmount));
     setEqDb(sceneA.eqDb.map((v, i) => lerp(v, sceneB.eqDb[i])));
   };
 
@@ -289,6 +372,120 @@ export default function App() {
     }
   };
 
+  const handleOwnerPhotoChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 256;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d');
+        if (!ctx) return;
+        const side = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+        const sx = Math.max(0, ((img.naturalWidth || img.width) - side) / 2);
+        const sy = Math.max(0, ((img.naturalHeight || img.height) - side) / 2);
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        const dataUrl = c.toDataURL('image/jpeg', 0.92);
+        try {
+          window.localStorage.setItem('vocalcore_iisndu_avatar', dataUrl);
+        } catch {
+          // Ignore storage quota errors
+        }
+        setOwnerAvatarUrl(dataUrl);
+        pushAction('Owner Photo Updated · IIS NDU');
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleToggleRecording = () => {
+    if (controlsLocked) return;
+    if (isRecording) {
+      setIsRecording(false);
+      const dur = Math.max(2, recSeconds);
+      const now = new Date();
+      const stamp = `${now.getHours().toString().padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now.getSeconds().toString().padStart(2, '0')}`;
+      const newRec: DemoRecording = {
+        id: `rec-${Date.now()}`,
+        name: `VocalCore_IisNdu_${stamp}.${recFormat.toLowerCase()}`,
+        formatLabel: recFormat === 'WAV' ? '24-bit / 48kHz WAV' : 'AAC 256kbps M4A',
+        durationSec: dur,
+        sizeKb: Math.round(dur * (recFormat === 'WAV' ? 288 : 32)),
+        dateLabel: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        blobUrl: createSynthesizedWavUrl(Math.min(dur, 8)),
+      };
+      setRecordings((prev) => [newRec, ...prev]);
+      pushAction(`Exported ${newRec.name} → Music/VocalCore/`);
+    } else {
+      handleStopPlayback();
+      setRecSeconds(0);
+      setIsRecording(true);
+      pushAction(`Recording Started (${recFormat} 48kHz)`);
+    }
+  };
+
+  const handleStopPlayback = () => {
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.pause();
+      audioPlayerRef.current = null;
+    }
+    setPlayingRecId(null);
+    setPlaybackProgress(0);
+  };
+
+  const handleTogglePlayRecording = (rec: DemoRecording) => {
+    if (playingRecId === rec.id) {
+      handleStopPlayback();
+      return;
+    }
+    handleStopPlayback();
+    const audio = new Audio(rec.blobUrl);
+    audioPlayerRef.current = audio;
+    setPlayingRecId(rec.id);
+    setPlaybackProgress(0);
+    pushAction(`Playing ${rec.name} · Live Mic Auto-Muted`);
+
+    audio.ontimeupdate = () => {
+      if (audio.duration > 0) {
+        setPlaybackProgress(Math.min(1, audio.currentTime / audio.duration));
+      }
+    };
+    audio.onended = () => {
+      setPlayingRecId(null);
+      setPlaybackProgress(0);
+      audioPlayerRef.current = null;
+    };
+    audio.play().catch(() => {
+      setPlayingRecId(null);
+      setPlaybackProgress(0);
+    });
+  };
+
+  const handleShareRecording = async (rec: DemoRecording) => {
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: rec.name,
+          text: `VocalCore Pro (Iis Ndu) 48kHz Recording: ${rec.name}`,
+        });
+        return;
+      } catch {
+        // User cancelled or unsupported
+      }
+    }
+    const a = document.createElement('a');
+    a.href = rec.blobUrl;
+    a.download = rec.name;
+    a.click();
+    pushAction(`Prepared ${rec.name} for sharing/download`);
+  };
+
   const handleCopyFile = async (file: ProjectSourceFile) => {
     await navigator.clipboard.writeText(file.content);
     setCopiedPath(file.path);
@@ -300,12 +497,12 @@ export default function App() {
       ? ANDROID_PROJECT_FILES
       : ANDROID_PROJECT_FILES.filter((f) => f.group === fileFilter);
 
-  const healthBadgeClass =
-    telemetry.healthStatus === 'CRYSTAL CLEAR - OPTIMAL'
-      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400'
-      : telemetry.healthStatus === 'FEEDBACK SUPPRESSED'
-        ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
-        : 'border-rose-500/50 bg-rose-500/15 text-rose-400';
+  const dispHpf = autopilot ? telemetry.hpfHz : hpfHz;
+  const dispComp = autopilot ? Math.min(1, Math.max(0.25, Math.abs(telemetry.compGrDb) / 14)) : compAmount;
+  const dispDeEss = autopilot ? Math.min(1, Math.max(0.2, Math.abs(telemetry.deEsserGrDb) / 9)) : deEsserAmount;
+  const dispRev = autopilot ? telemetry.activeReverbMix : reverbMix;
+  const dispDel = autopilot ? telemetry.activeDelayMix : delayMix;
+  const dispDoubler = !doubler ? 0 : autopilot ? 0.25 + telemetry.singingConfidence * 0.55 : doublerAmount;
 
   return (
     <div className="min-h-screen bg-[#07090D] text-slate-100 flex flex-col">
@@ -316,8 +513,15 @@ export default function App() {
         className="hidden"
         onChange={handleFileChosen}
       />
+      <input
+        ref={ownerPhotoInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleOwnerPhotoChosen}
+      />
 
-      {/* Top Navigation / Mode Switch Bar */}
+      {/* Top Workspace Bar */}
       <header className="h-14 border-b border-[#1E2634] bg-[#0B0E15] px-5 flex items-center justify-between gap-8 shrink-0">
         <div className="text-base font-extrabold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
           VocalCore Pro Console
@@ -332,7 +536,7 @@ export default function App() {
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            Landscape Console Preview
+            Hardware Mixer Preview
           </button>
           <button
             onClick={() => setActiveTab('source')}
@@ -343,7 +547,7 @@ export default function App() {
             }`}
           >
             <Code2 className="w-4 h-4" />
-            <span>Android Kotlin & C++ Oboe Project ({ANDROID_PROJECT_FILES.length} files)</span>
+            <span>Android Kotlin & C++ Oboe ({ANDROID_PROJECT_FILES.length} files)</span>
           </button>
         </nav>
 
@@ -363,159 +567,257 @@ export default function App() {
       </header>
 
       {activeTab === 'console' ? (
-        <main className="flex-1 p-3 md:p-4 max-w-[1440px] w-full mx-auto flex flex-col gap-2.5">
-          {/* 1. Hardware Telemetry Top Bar */}
-          <section className="bg-[#10141D] border border-[#232C3C] rounded-lg px-3.5 py-2 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-xs font-mono font-semibold whitespace-nowrap">
-                <Usb className="w-3.5 h-3.5" />
-                <span>USB OTG: Soundcard Exclusive</span>
+        <main className="flex-1 p-3 max-w-[1440px] w-full mx-auto flex flex-col gap-2.5">
+          {/* 1. Brushed-Gunmetal Hardware Header Chassis + Gold Engraved IIS NDU Nameplate */}
+          <section className="hardware-chassis rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 relative">
+            <RackScrews />
+            <div className="flex items-center gap-2.5 pl-2">
+              <button
+                type="button"
+                onClick={() => ownerPhotoInputRef.current?.click()}
+                title="Tap to change Iis Ndu owner photo"
+                className="relative w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer group focus:outline-none"
+              >
+                <canvas
+                  ref={ownerEqCanvasRef}
+                  width={80}
+                  height={80}
+                  className="absolute inset-0 w-10 h-10 pointer-events-none"
+                />
+                <div className="relative w-6 h-6 rounded-full overflow-hidden bg-gradient-to-b from-[#283142] to-[#121620] border border-amber-200/70 group-hover:border-cyan-300 flex items-center justify-center shadow">
+                  {ownerAvatarUrl ? (
+                    <img
+                      src={ownerAvatarUrl}
+                      alt="Iis Ndu Owner"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Camera className="w-3 h-3 text-amber-300" />
+                  )}
+                </div>
+              </button>
+
+              <span className="text-xs font-black tracking-widest text-slate-100 whitespace-nowrap">
+                VOCALCORE
+              </span>
+              {/* Brushed-Gold Engraved Studio Nameplate */}
+              <div className="gold-nameplate px-2.5 py-0.5 rounded border border-amber-200/60 flex items-center gap-1.5 shrink-0">
+                <span className="w-1 h-1 rounded-full bg-[#2b1f06]/70" />
+                <span className="text-[10px] font-black tracking-[0.14em] text-[#1c1404] whitespace-nowrap">
+                  IIS NDU
+                </span>
+                <span className="w-1 h-1 rounded-full bg-[#2b1f06]/70" />
               </div>
-              <div className="hidden lg:flex items-center gap-4 text-xs font-mono">
-                <span className="text-slate-400">LATENCY <strong className="text-cyan-300">4.2ms</strong></span>
-                <span className="text-slate-400">RATE <strong className="text-slate-100">48kHz</strong></span>
-                <span className="text-slate-400">BUF <strong className="text-slate-100">96f</strong></span>
-                <span className="text-slate-400">CPU DSP <strong className="text-emerald-400">7.4%</strong></span>
-                <span className="text-slate-400">TEMP <strong className="text-slate-200">33.2°C</strong></span>
+
+              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-[11px] font-mono font-semibold whitespace-nowrap">
+                <Usb className="w-3 h-3" />
+                <span>USB OTG Exclusive</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="flex items-center bg-[#090C11] border border-[#1E2634] rounded-md p-0.5 text-[11px] font-mono">
+            <div className="hidden xl:flex items-center gap-3 px-2.5 py-1 rounded oled-bezel text-[11px] font-mono">
+              <span className="text-slate-400">LAT <strong className="text-cyan-300">4.2ms</strong></span>
+              <span className="text-slate-400">RATE <strong className="text-slate-100">48k</strong></span>
+              <span className="text-slate-400">BUF <strong className="text-slate-100">96f</strong></span>
+              <span className="text-slate-400">CPU <strong className="text-emerald-400">7.4%</strong></span>
+              <span className="text-slate-400">TMP <strong className="text-slate-200">33°C</strong></span>
+            </div>
+
+            <div className="flex items-center gap-1.5 pr-2">
+              <div className="flex items-center bg-[#06080C] border border-[#222B3B] rounded p-0.5 text-[10px] font-mono">
                 <button
                   onClick={() => { setSimMode('singing'); pushAction('Singing Detected (88%): Studio Reverb Engaged'); }}
-                  className={`px-2 py-1 rounded transition-colors ${simMode === 'singing' ? 'bg-cyan-500/20 text-cyan-300' : 'text-slate-400'}`}
+                  className={`px-2 py-0.5 rounded ${simMode === 'singing' ? 'bg-cyan-500/25 text-cyan-300' : 'text-slate-400'}`}
                 >
-                  Sim: Singing
+                  Sing
                 </button>
                 <button
                   onClick={() => { setSimMode('speech'); pushAction('Speech Detected: Reverb Ducked 90% (Auto-Dry)'); }}
-                  className={`px-2 py-1 rounded transition-colors ${simMode === 'speech' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400'}`}
+                  className={`px-2 py-0.5 rounded ${simMode === 'speech' ? 'bg-emerald-500/25 text-emerald-300' : 'text-slate-400'}`}
                 >
-                  Sim: Speech
+                  Speech
                 </button>
                 <button
                   onClick={() => { setSimMode('feedback'); pushAction('Feedback 1840Hz Notch -12dB (<15ms)'); }}
-                  className={`px-2 py-1 rounded transition-colors ${simMode === 'feedback' ? 'bg-amber-500/20 text-amber-300' : 'text-slate-400'}`}
+                  className={`px-2 py-0.5 rounded ${simMode === 'feedback' ? 'bg-amber-500/25 text-amber-300' : 'text-slate-400'}`}
                 >
-                  Sim: Feedback
+                  Feedback
                 </button>
               </div>
 
-              <button
+              <HardwareButton
+                label={autopilot ? 'AUTOPILOT' : 'MANUAL'}
+                active={autopilot}
+                ledColor={autopilot ? '#10B981' : '#F59E0B'}
+                disabled={controlsLocked}
                 onClick={() => {
-                  if (controlsLocked) return;
                   const next = !autopilot;
                   setAutopilot(next);
                   pushAction(next ? 'AUTOPILOT: ACTIVE' : 'Manual Override Active');
                 }}
+              />
+              <HardwareButton
+                label="TWEAK"
+                active={manualOpen}
+                ledColor="#22D3EE"
                 disabled={controlsLocked}
-                className={`px-3 py-1.5 rounded-md text-xs font-bold whitespace-nowrap transition-colors ${
-                  autopilot
-                    ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-300'
-                    : 'bg-amber-500/20 border border-amber-500/50 text-amber-300'
-                }`}
-              >
-                {autopilot ? 'AUTOPILOT: ACTIVE' : 'MANUAL OVERRIDE'}
-              </button>
-
-              <button
                 onClick={() => setManualOpen(true)}
-                disabled={controlsLocked}
-                className="px-2.5 py-1.5 rounded-md bg-[#161C27] border border-[#263144] text-xs font-semibold text-slate-200 hover:border-cyan-500/50 flex items-center gap-1 whitespace-nowrap"
-              >
-                <Sliders className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Tweak</span>
-              </button>
-
-              <button
+              />
+              <HardwareButton
+                label={controlsLocked ? 'LOCKED' : 'LOCK'}
+                active={controlsLocked}
+                ledColor="#EF4444"
                 onClick={() => setControlsLocked((v) => !v)}
-                className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1 whitespace-nowrap ${
-                  controlsLocked
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-[#161C27] border border-[#263144] text-slate-300'
-                }`}
-              >
-                {controlsLocked ? <Lock className="w-3.5 h-3.5" /> : <LockOpen className="w-3.5 h-3.5" />}
-                <span>{controlsLocked ? 'LOCKED' : 'LOCK'}</span>
-              </button>
+              />
             </div>
           </section>
 
-          {/* 2. Live Health Banner & Action Ticker */}
-          <section className="bg-[#10141D] border border-[#232C3C] rounded-lg px-3.5 py-1.5 flex items-center gap-3 overflow-hidden">
-            <span className={`px-2.5 py-0.5 rounded border text-[11px] font-mono font-bold whitespace-nowrap shrink-0 ${healthBadgeClass}`}>
-              {telemetry.healthStatus}
-            </span>
-            <div className="flex items-center gap-4 overflow-x-auto text-xs font-mono text-slate-400 whitespace-nowrap">
-              {actionFeed.map((item, idx) => (
-                <span key={idx} className={idx === 0 ? 'text-slate-200' : 'text-slate-500'}>
-                  {item}
-                </span>
-              ))}
-            </div>
-          </section>
-
-          {/* 3. Main Landscape Hardware Console Grid */}
-          <section className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-2.5 min-h-[480px]">
-            {/* Left 6 cols: 60fps Dual FFT + A/B Scene Morph */}
-            <div className="lg:col-span-6 flex flex-col gap-2.5">
-              <div className="flex-1 bg-[#10141D] border border-[#232C3C] rounded-lg p-3 flex flex-col">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-3 text-xs">
-                    <span className="font-bold text-slate-100 tracking-wide">DUAL FFT 20Hz–20kHz</span>
-                    <span className="text-slate-400 font-mono">Raw Mic</span>
-                    <span className="text-cyan-300 font-mono">Processed</span>
-                    <span className="text-amber-400 font-mono">6-Band EQ</span>
+          {/* 2. Main 4-Bay Physical Console Desk */}
+          <section className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-2.5 min-h-[510px]">
+            {/* BAY 1 (5 cols): Recessed OLED Dual FFT + 7 Rotary Knobs + Scene Morph */}
+            <div className="lg:col-span-5 flex flex-col gap-2">
+              <div className="flex-1 oled-bezel rounded-lg p-2.5 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-bold text-slate-100">OLED FFT</span>
+                    <span className="text-slate-400">RAW</span>
+                    <span className="text-cyan-300">DSP</span>
+                    <span className="text-amber-400">6-EQ</span>
                   </div>
-                  <div className="flex items-center gap-3 text-[11px] font-mono">
-                    <span className="text-emerald-400">
-                      GATE {telemetry.gateThresholdDb}dB · HPF {telemetry.hpfHz}Hz
-                    </span>
-                    <span className={telemetry.singingConfidence >= 0.5 ? 'text-cyan-300 font-bold' : 'text-emerald-300 font-bold'}>
-                      {telemetry.singingConfidence >= 0.5
-                        ? `SINGING · REVERB ${Math.round(telemetry.activeReverbMix * 100)}%`
-                        : 'HOST SPEECH · AUTO-DRY 90%'}
-                    </span>
+                  <span className={telemetry.singingConfidence >= 0.5 ? 'text-cyan-300 font-bold' : 'text-emerald-300 font-bold'}>
+                    {telemetry.singingConfidence >= 0.5
+                      ? `SING · REV ${Math.round(telemetry.activeReverbMix * 100)}%`
+                      : 'HOST SPEECH · AUTO-DRY'}
+                  </span>
+                </div>
+
+                <div className="flex-1 bg-[#030508] border border-[#172131] rounded relative min-h-[210px]">
+                  <canvas ref={canvasRef} width={720} height={260} className="w-full h-full block rounded" />
+                  <div className="absolute top-1.5 left-2 right-2 flex justify-between text-[10px] font-mono text-slate-400 pointer-events-none">
+                    <span>GATE {telemetry.gateThresholdDb}dB · HPF {Math.round(dispHpf)}Hz</span>
+                    <span className="text-emerald-400">NOTCH {telemetry.notchFreqs.length}</span>
                   </div>
                 </div>
 
-                <div className="flex-1 bg-[#07090D] border border-[#1B2230] rounded-md relative min-h-[260px]">
-                  <canvas ref={canvasRef} width={760} height={300} className="w-full h-full block rounded-md" />
+                <div className="bg-[#090E16] rounded px-2 py-1 flex items-center gap-2.5 overflow-hidden text-[11px] font-mono">
+                  <span className={`font-extrabold whitespace-nowrap shrink-0 ${
+                    telemetry.healthStatus === 'CRYSTAL CLEAR - OPTIMAL'
+                      ? 'text-emerald-400'
+                      : telemetry.healthStatus === 'FEEDBACK SUPPRESSED'
+                        ? 'text-amber-300'
+                        : 'text-rose-400'
+                  }`}>
+                    {telemetry.healthStatus}
+                  </span>
+                  <div className="flex items-center gap-3 overflow-x-auto whitespace-nowrap text-slate-400">
+                    {actionFeed.map((a, i) => (
+                      <span key={i} className={i === 0 ? 'text-slate-200' : 'text-slate-500'}>{a}</span>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              {/* A/B Instant Scene Morph & Presets */}
-              <div className="bg-[#10141D] border border-[#232C3C] rounded-lg p-3 flex flex-col gap-2.5">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {/* 7 Interactive Rotary DSP Knobs */}
+              <div className="hardware-chassis rounded-lg px-2 py-2.5">
+                <div className="grid grid-cols-7 gap-1">
+                  <RotaryKnob
+                    label="GAIN"
+                    norm={(inputTrimDb + 12) / 24}
+                    readout={`${inputTrimDb >= 0 ? '+' : ''}${inputTrimDb.toFixed(0)}dB`}
+                    color="#22D3EE"
+                    disabled={controlsLocked}
+                    onChange={(n) => setInputTrimDb(Math.round(-12 + n * 24))}
+                  />
+                  <RotaryKnob
+                    label="HPF"
+                    norm={(dispHpf - 60) / 80}
+                    readout={`${Math.round(dispHpf)}Hz`}
+                    color="#10B981"
+                    disabled={controlsLocked}
+                    onChange={(n) => { setAutopilot(false); setHpfHz(Math.round(60 + n * 80)); }}
+                  />
+                  <RotaryKnob
+                    label="COMP"
+                    norm={dispComp}
+                    readout={`${Math.round(dispComp * 100)}%`}
+                    color="#F59E0B"
+                    disabled={controlsLocked}
+                    onChange={(n) => { setAutopilot(false); setCompAmount(n); }}
+                  />
+                  <RotaryKnob
+                    label="DE-ESS"
+                    norm={dispDeEss}
+                    readout={`${Math.round(dispDeEss * 100)}%`}
+                    color="#F59E0B"
+                    disabled={controlsLocked}
+                    onChange={(n) => { setAutopilot(false); setDeEsserAmount(n); }}
+                  />
+                  <RotaryKnob
+                    label="REVERB"
+                    norm={dispRev / 0.75}
+                    readout={`${Math.round(dispRev * 100)}%`}
+                    color="#06B6D4"
+                    disabled={controlsLocked}
+                    onChange={(n) => { setAutopilot(false); setReverbMix(n * 0.75); }}
+                  />
+                  <RotaryKnob
+                    label="DELAY"
+                    norm={dispDel / 0.55}
+                    readout={`${Math.round(dispDel * 100)}%`}
+                    color="#22D3EE"
+                    disabled={controlsLocked}
+                    onChange={(n) => { setAutopilot(false); setDelayMix(n * 0.55); }}
+                  />
+                  <RotaryKnob
+                    label="DOUBLER"
+                    norm={dispDoubler}
+                    readout={doubler ? `${Math.round(dispDoubler * 100)}%` : 'OFF'}
+                    color="#8B5CF6"
+                    disabled={controlsLocked}
+                    onChange={(n) => { setAutopilot(false); setDoubler(n > 0.02); setDoublerAmount(n); }}
+                  />
+                </div>
+              </div>
+
+              {/* Scene Presets + A/B Morph */}
+              <div className="hardware-chassis rounded-lg p-2 flex flex-col gap-2">
+                <div className="grid grid-cols-4 gap-1.5">
                   {PRESETS.map((preset) => (
-                    <button
+                    <HardwareButton
                       key={preset.name}
-                      onClick={() => handleApplyPreset(preset)}
+                      label={preset.shortLabel}
+                      active={activePresetName === preset.name}
+                      ledColor="#22D3EE"
                       disabled={controlsLocked}
-                      className={`px-2 py-1.5 rounded text-[11px] font-bold truncate transition-colors ${
-                        activePresetName === preset.name
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'bg-[#161C27] text-slate-300 hover:bg-[#1E2634]'
-                      }`}
-                    >
-                      {preset.name}
-                    </button>
+                      onClick={() => handleApplyPreset(preset)}
+                    />
                   ))}
                 </div>
-                <div className="flex items-center gap-2.5">
-                  <button
+                <div className="flex items-center gap-2">
+                  <HardwareButton
+                    label="SET A"
+                    active={morphRatio < 0.05}
+                    ledColor="#22D3EE"
+                    disabled={controlsLocked}
                     onClick={() => {
-                      if (controlsLocked) return;
-                      setSceneA({ name: activePresetName, autopilot, doubler, hpfHz, reverbMix, delayMix, bpm, eqDb });
+                      setSceneA({
+                        name: activePresetName,
+                        shortLabel: 'A',
+                        autopilot,
+                        doubler,
+                        hpfHz,
+                        compAmount,
+                        deEsserAmount,
+                        reverbMix,
+                        delayMix,
+                        doublerAmount,
+                        bpm,
+                        eqDb,
+                      });
                       setMorphRatio(0);
                       pushAction('Saved Current State to Scene A');
                     }}
-                    disabled={controlsLocked}
-                    className="px-2.5 py-1 rounded bg-[#161C27] border border-[#263144] text-[11px] font-mono font-bold text-cyan-300 whitespace-nowrap"
-                  >
-                    SET A
-                  </button>
+                  />
                   <input
                     type="range"
                     min={0}
@@ -526,50 +828,121 @@ export default function App() {
                     onChange={(e) => handleMorphChange(parseFloat(e.target.value))}
                     className="flex-1"
                   />
-                  <button
+                  <HardwareButton
+                    label="SET B"
+                    active={morphRatio > 0.95}
+                    ledColor="#F59E0B"
+                    disabled={controlsLocked}
                     onClick={() => {
-                      if (controlsLocked) return;
-                      setSceneB({ name: activePresetName, autopilot, doubler, hpfHz, reverbMix, delayMix, bpm, eqDb });
+                      setSceneB({
+                        name: activePresetName,
+                        shortLabel: 'B',
+                        autopilot,
+                        doubler,
+                        hpfHz,
+                        compAmount,
+                        deEsserAmount,
+                        reverbMix,
+                        delayMix,
+                        doublerAmount,
+                        bpm,
+                        eqDb,
+                      });
                       setMorphRatio(1);
                       pushAction('Saved Current State to Scene B');
                     }}
-                    disabled={controlsLocked}
-                    className="px-2.5 py-1 rounded bg-[#161C27] border border-[#263144] text-[11px] font-mono font-bold text-amber-300 whitespace-nowrap"
-                  >
-                    SET B
-                  </button>
+                  />
                 </div>
               </div>
             </div>
 
-            {/* Center 2 cols: Broadcast Metering */}
-            <div className="lg:col-span-2 bg-[#10141D] border border-[#232C3C] rounded-lg p-3 flex flex-col justify-between gap-3">
-              <div className="text-xs font-bold text-slate-100 tracking-wide">BROADCAST METERS</div>
-
-              <div className="flex-1 grid grid-cols-4 gap-2 min-h-[220px]">
-                <VerticalMeter
-                  label="IN"
-                  value={telemetry.inputPeakDbfs.toFixed(0)}
-                  pct={((telemetry.inputPeakDbfs + 60) / 60) * 100}
-                  color={telemetry.inputPeakDbfs > -1.5 ? '#EF4444' : '#06B6D4'}
+            {/* BAY 2 (2 cols): 4 Physical 3D Vertical Channel Faders + Printed dB Scale */}
+            <div className="lg:col-span-2 hardware-chassis rounded-lg p-2.5 flex flex-col relative">
+              <RackScrews />
+              <div className="text-[10px] font-mono font-extrabold text-center text-slate-300 tracking-wider mb-1.5">
+                CHANNEL FADERS
+              </div>
+              <div className="flex-1 flex items-stretch gap-1 min-h-[340px]">
+                <div className="flex flex-col justify-between py-6 text-[9px] font-mono text-slate-500 text-right pr-1 select-none">
+                  {FADER_DB_SCALE.map((m) => (
+                    <span key={m} className={m === '0' ? 'text-cyan-300 font-bold' : ''}>{m}</span>
+                  ))}
+                </div>
+                <HardwareFader
+                  label="MIC"
+                  norm={(inputTrimDb + 24) / 34}
+                  readout={`${inputTrimDb >= 0 ? '+' : ''}${inputTrimDb.toFixed(0)}dB`}
+                  color="#22D3EE"
+                  disabled={controlsLocked}
+                  onChange={(n) => setInputTrimDb(Math.round(-24 + n * 34))}
                 />
-                <VerticalMeter
-                  label="OUT"
-                  value={telemetry.outputPeakDbfs.toFixed(0)}
-                  pct={((telemetry.outputPeakDbfs + 60) / 60) * 100}
-                  color={telemetry.outputPeakDbfs > -0.6 ? '#F59E0B' : '#10B981'}
+                <HardwareFader
+                  label="FX"
+                  norm={dispRev / 0.75}
+                  readout={`${Math.round(dispRev * 100)}%`}
+                  color="#8B5CF6"
+                  disabled={controlsLocked}
+                  onChange={(n) => { setAutopilot(false); setReverbMix(n * 0.75); }}
                 />
-                <VerticalMeter
-                  label="GR"
-                  value={telemetry.compGrDb.toFixed(0)}
-                  pct={(Math.abs(telemetry.compGrDb) / 18) * 100}
+                <HardwareFader
+                  label="BGM"
+                  norm={sbMasterGain / 1.25}
+                  readout={`${Math.round(sbMasterGain * 100)}%`}
                   color="#F59E0B"
-                  topDown
+                  disabled={controlsLocked}
+                  onChange={(n) => {
+                    const v = n * 1.25;
+                    setSbMasterGain(v);
+                    engineRef.current?.setSoundboardGain(v);
+                  }}
                 />
-                <LufsMeterBar shortLufs={telemetry.shortLufs} integLufs={telemetry.integratedLufs} />
+                <HardwareFader
+                  label="MST"
+                  norm={masterGain / 1.35}
+                  readout={`${Math.round(masterGain * 100)}%`}
+                  color="#10B981"
+                  disabled={controlsLocked}
+                  onChange={(n) => {
+                    const v = n * 1.35;
+                    setMasterGain(v);
+                    engineRef.current?.setMasterGain(v);
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* BAY 3 (2 cols): Segmented LED VU Ladder Meters + LUFS */}
+            <div className="lg:col-span-2 hardware-chassis rounded-lg p-2.5 flex flex-col justify-between gap-2 relative">
+              <RackScrews />
+              <div className="text-[10px] font-mono font-extrabold text-center text-slate-300 tracking-wider">
+                VU / LUFS LEDS
               </div>
 
-              <div className="bg-[#07090D] border border-[#1B2230] rounded-md p-2 text-[11px] font-mono space-y-1">
+              <div className="flex-1 bg-[#06080C] border border-[#1E2634] rounded p-2 grid grid-cols-4 gap-1.5 min-h-[260px]">
+                <SegmentedLedMeter
+                  label="IN"
+                  value={telemetry.inputPeakDbfs.toFixed(0)}
+                  norm={(telemetry.inputPeakDbfs + 60) / 60}
+                />
+                <SegmentedLedMeter
+                  label="OUT"
+                  value={telemetry.outputPeakDbfs.toFixed(0)}
+                  norm={(telemetry.outputPeakDbfs + 60) / 60}
+                />
+                <SegmentedLedMeter
+                  label="GR"
+                  value={telemetry.compGrDb.toFixed(0)}
+                  norm={Math.abs(telemetry.compGrDb) / 18}
+                  amberOnly
+                  topDown
+                />
+                <SegmentedLufsLedMeter
+                  shortLufs={telemetry.shortLufs}
+                  integLufs={telemetry.integratedLufs}
+                />
+              </div>
+
+              <div className="oled-bezel rounded p-2 text-[10px] font-mono space-y-1">
                 <div className="flex justify-between"><span className="text-slate-500">SHORT LUFS</span><span className="text-cyan-300 font-bold">{telemetry.shortLufs.toFixed(1)}</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">INTEG LUFS</span><span className="text-emerald-400 font-bold">{telemetry.integratedLufs.toFixed(1)}</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">DE-ESSER</span><span className="text-amber-300">{telemetry.deEsserGrDb.toFixed(1)}dB</span></div>
@@ -577,39 +950,22 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right 4 cols: 8-Pad Soundboard + Master & Recorder */}
-            <div className="lg:col-span-4 flex flex-col gap-2.5">
-              {/* Soundboard */}
-              <div className="flex-1 bg-[#10141D] border border-[#232C3C] rounded-lg p-3 flex flex-col gap-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-100">8-PAD SOUNDBOARD</span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-mono text-slate-400">BGM {Math.round(sbMasterGain * 100)}%</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1.25}
-                      step={0.01}
-                      value={sbMasterGain}
-                      disabled={controlsLocked}
-                      onChange={(e) => {
-                        const v = parseFloat(e.target.value);
-                        setSbMasterGain(v);
-                        engineRef.current?.setSoundboardGain(v);
-                      }}
-                      className="w-20"
-                    />
-                    <button
-                      onClick={() => engineRef.current?.fadeOutAllPads()}
-                      disabled={controlsLocked}
-                      className="px-2 py-1 rounded bg-[#28191D] border border-amber-500/30 text-[10px] font-bold text-amber-300 whitespace-nowrap"
-                    >
-                      FADE OUT
-                    </button>
-                  </div>
+            {/* BAY 4 (3 cols): 8-Pad Backlit Soundboard + Hardware Master Transport */}
+            <div className="lg:col-span-3 flex flex-col gap-2">
+              <div className="flex-1 hardware-chassis rounded-lg p-2.5 flex flex-col gap-2 relative">
+                <RackScrews />
+                <div className="flex items-center justify-between gap-2 pl-2 pr-1">
+                  <span className="text-[10px] font-mono font-extrabold text-slate-200 tracking-wider">8-PAD SFX DECK</span>
+                  <HardwareButton
+                    label="FADE OUT"
+                    active={playingMask !== 0}
+                    ledColor="#F59E0B"
+                    disabled={controlsLocked}
+                    onClick={() => engineRef.current?.fadeOutAllPads()}
+                  />
                 </div>
 
-                <div className="flex-1 grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="flex-1 grid grid-cols-2 gap-1.5">
                   {pads.map((pad) => {
                     const active = (playingMask & (1 << pad.index)) !== 0;
                     return (
@@ -620,15 +976,20 @@ export default function App() {
                         tabIndex={0}
                         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleTriggerPad(pad.index); }}
                         style={{
-                          borderColor: active ? pad.color : `${pad.color}66`,
-                          backgroundColor: active ? `${pad.color}38` : '#161C27',
+                          borderColor: active ? pad.color : `${pad.color}70`,
+                          background: active
+                            ? `linear-gradient(180deg, ${pad.color}55 0%, ${pad.color}25 100%)`
+                            : 'linear-gradient(180deg, #232A38 0%, #151A24 100%)',
                         }}
-                        className="rounded-lg border p-2 flex flex-col justify-between cursor-pointer select-none min-h-[76px] transition-transform active:scale-[0.98]"
+                        className="rounded-md border p-2 flex flex-col justify-between cursor-pointer select-none min-h-[60px] transition-transform active:scale-[0.98]"
                       >
                         <div className="flex items-center justify-between">
-                          <span style={{ color: pad.color }} className="text-[10px] font-mono font-bold">
-                            P{pad.index + 1}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span style={{ backgroundColor: pad.color }} className="w-2.5 h-0.5 rounded-full" />
+                            <span style={{ color: pad.color }} className="text-[9px] font-mono font-bold">
+                              P{pad.index + 1}
+                            </span>
+                          </div>
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
@@ -648,106 +1009,84 @@ export default function App() {
                             </button>
                           </div>
                         </div>
-                        <div className="text-xs font-bold text-slate-100 truncate">{pad.label}</div>
+                        <div className="text-[11px] font-bold text-slate-100 truncate">{pad.label}</div>
                       </div>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Master + Session Recorder */}
-              <div className="bg-[#10141D] border border-[#232C3C] rounded-lg p-3 flex items-stretch gap-3">
-                <div className="flex-1 flex flex-col justify-between gap-2">
-                  <div className="flex items-center justify-between text-xs font-mono">
-                    <span className="font-bold text-slate-200">MASTER {Math.round(masterGain * 100)}%</span>
-                    <span className="text-cyan-300">{bpm} BPM</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1.35}
-                    step={0.01}
-                    value={masterGain}
+              {/* Hardware Transport & Recorder Deck */}
+              <div className="hardware-chassis rounded-lg p-2.5 flex flex-col gap-2 relative">
+                <RackScrews />
+                <div className="grid grid-cols-3 gap-1.5">
+                  <HardwareButton
+                    label="HOST DRY"
+                    active={activePresetName === 'Host Talk Dry' && !autopilot}
+                    ledColor="#10B981"
                     disabled={controlsLocked}
-                    onChange={(e) => {
-                      const v = parseFloat(e.target.value);
-                      setMasterGain(v);
-                      engineRef.current?.setMasterGain(v);
-                    }}
+                    onClick={handleToggleHostDry}
                   />
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      onClick={() => !controlsLocked && setDoubler((v) => !v)}
-                      disabled={controlsLocked}
-                      className={`py-1.5 rounded text-[11px] font-bold ${
-                        doubler ? 'bg-violet-600 text-white' : 'bg-[#161C27] text-slate-300'
-                      }`}
-                    >
-                      DOUBLER
-                    </button>
-                    <button
-                      onClick={handleTapTempo}
-                      disabled={controlsLocked}
-                      className="py-1.5 rounded bg-[#161C27] border border-[#263144] text-[11px] font-bold text-cyan-300"
-                    >
-                      TAP TEMPO
-                    </button>
-                  </div>
-                </div>
-
-                {/* Recorder */}
-                <div className="w-32 flex flex-col justify-between gap-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-mono">
-                    <button
-                      onClick={() => !isRecording && setRecFormat((f) => (f === 'WAV' ? 'M4A' : 'WAV'))}
-                      className="text-slate-400 hover:text-slate-200"
-                    >
-                      {recFormat === 'WAV' ? '24b WAV' : 'AAC M4A'}
-                    </button>
-                    <span className={isRecording ? 'text-rose-400 font-bold' : 'text-slate-300'}>
-                      {String(Math.floor(recSeconds / 60)).padStart(2, '0')}:{String(recSeconds % 60).padStart(2, '0')}
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => {
-                      if (controlsLocked) return;
-                      if (isRecording) {
-                        setIsRecording(false);
-                        pushAction(`Session Saved (${recFormat} 48kHz)`);
-                      } else {
-                        setRecSeconds(0);
-                        setIsRecording(true);
-                        pushAction(`Recording Started (${recFormat} 48kHz)`);
-                      }
-                    }}
+                  <HardwareButton
+                    label="DOUBLER"
+                    active={doubler}
+                    ledColor="#8B5CF6"
                     disabled={controlsLocked}
-                    className={`flex-1 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 ${
-                      isRecording ? 'bg-rose-600 text-white' : 'bg-[#231318] border border-rose-500/40 text-rose-300'
-                    }`}
-                  >
-                    {isRecording ? <Square className="w-3.5 h-3.5 fill-current" /> : <Radio className="w-3.5 h-3.5" />}
-                    <span>{isRecording ? 'STOP' : 'REC'}</span>
-                  </button>
+                    onClick={() => !controlsLocked && setDoubler((v) => !v)}
+                  />
+                  <HardwareButton
+                    label={`TAP ${bpm}`}
+                    active={false}
+                    ledColor="#22D3EE"
+                    disabled={controlsLocked}
+                    onClick={handleTapTempo}
+                  />
                 </div>
 
-                {/* Vocal Mute */}
-                <button
-                  onClick={() => {
-                    if (controlsLocked) return;
-                    const next = !vocalMute;
-                    setVocalMute(next);
-                    pushAction(next ? 'Vocal Channel MUTED' : 'Vocal Channel LIVE');
-                  }}
-                  disabled={controlsLocked}
-                  className={`w-20 rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-extrabold transition-colors ${
-                    vocalMute
-                      ? 'bg-rose-600 text-white'
-                      : 'bg-[#1A2230] border border-rose-500/40 text-rose-400 hover:bg-rose-500/15'
-                  }`}
-                >
-                  <MicOff className="w-5 h-5" />
-                  <span>{vocalMute ? 'MUTED' : 'MUTE'}</span>
-                </button>
+                <div className="grid grid-cols-3 gap-1.5 items-end">
+                  <div className="flex flex-col gap-1">
+                    <div className="flex justify-between text-[9px] font-mono">
+                      <button
+                        onClick={() => !isRecording && setRecFormat((f) => (f === 'WAV' ? 'M4A' : 'WAV'))}
+                        className="text-slate-400 hover:text-slate-200"
+                      >
+                        {recFormat === 'WAV' ? '24b WAV' : 'AAC M4A'}
+                      </button>
+                      <span className={isRecording ? 'text-rose-400 font-bold' : 'text-slate-300'}>
+                        {String(Math.floor(recSeconds / 60)).padStart(2, '0')}:{String(recSeconds % 60).padStart(2, '0')}
+                      </span>
+                    </div>
+                    <HardwareButton
+                      label={isRecording ? 'STOP' : 'REC'}
+                      active={isRecording}
+                      ledColor="#EF4444"
+                      disabled={controlsLocked}
+                      onClick={handleToggleRecording}
+                      icon={isRecording ? <Square className="w-3 h-3 fill-current" /> : <Radio className="w-3 h-3" />}
+                    />
+                  </div>
+
+                  <HardwareButton
+                    label={`FILES (${recordings.length})`}
+                    active={playingRecId !== null}
+                    ledColor="#22D3EE"
+                    onClick={() => setRecordingsOpen(true)}
+                    icon={<Folder className="w-3 h-3" />}
+                  />
+
+                  <HardwareButton
+                    label={vocalMute ? 'MUTED' : 'MUTE'}
+                    active={vocalMute}
+                    ledColor="#EF4444"
+                    disabled={controlsLocked}
+                    onClick={() => {
+                      const next = !vocalMute;
+                      setVocalMute(next);
+                      pushAction(next ? 'Vocal Channel MUTED' : 'Vocal Channel LIVE');
+                    }}
+                    icon={<MicOff className="w-3 h-3" />}
+                  />
+                </div>
               </div>
             </div>
           </section>
@@ -807,10 +1146,10 @@ export default function App() {
 
       {/* Manual Override Modal */}
       {manualOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="bg-[#10141D] border border-[#263144] rounded-xl max-w-2xl w-full p-5 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="hardware-chassis rounded-xl max-w-2xl w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-100">Manual DSP Override Drawer</h2>
+              <h2 className="text-sm font-bold text-slate-100">Manual DSP Override Drawer · Iis Ndu</h2>
               <button onClick={() => setManualOpen(false)} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
               </button>
@@ -891,63 +1230,425 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Session Recordings Modal (Playback with Auto-Mute + Share + Export) */}
+      {recordingsOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="hardware-chassis rounded-xl max-w-xl w-full p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-extrabold font-mono text-slate-100">
+                  SESSION RECORDINGS (48kHz)
+                </h2>
+                {playingRecId && (
+                  <p className="text-[11px] font-mono text-amber-300 mt-0.5">
+                    PLAYBACK ACTIVE · LIVE MIC MONITORING MUTED
+                  </p>
+                )}
+              </div>
+              <button onClick={() => setRecordingsOpen(false)} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {recordings.length === 0 ? (
+                <p className="text-xs text-slate-400 py-4">
+                  No sessions recorded yet. Press REC on the hardware deck to capture 48kHz audio.
+                </p>
+              ) : (
+                recordings.map((rec) => {
+                  const playing = playingRecId === rec.id;
+                  return (
+                    <div
+                      key={rec.id}
+                      className={`rounded-lg border p-2.5 space-y-2 ${
+                        playing
+                          ? 'bg-[#0E232B] border-cyan-400'
+                          : 'bg-[#121721] border-[#253042]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          onClick={() => handleTogglePlayRecording(rec)}
+                          className={`p-1.5 rounded border ${
+                            playing
+                              ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                              : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                          }`}
+                          title={playing ? 'Stop' : 'Play'}
+                        >
+                          {playing ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                        </button>
+
+                        <div className="flex-1 min-w-0">
+                          <div className="text-xs font-bold text-slate-100 truncate">{rec.name}</div>
+                          <div className="text-[10px] font-mono text-slate-400 truncate">
+                            {rec.formatLabel} · {rec.sizeKb} KB · {rec.dateLabel} · Music/VocalCore
+                          </div>
+                        </div>
+
+                        <a
+                          href={rec.blobUrl}
+                          download={rec.name}
+                          className="p-1.5 rounded bg-[#18202E] border border-[#2B374C] text-emerald-300 hover:border-emerald-400"
+                          title="Export WAV"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </a>
+
+                        <button
+                          onClick={() => handleShareRecording(rec)}
+                          className="p-1.5 rounded bg-[#18202E] border border-[#2B374C] text-cyan-300 hover:border-cyan-400"
+                          title="Share"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            if (playing) handleStopPlayback();
+                            setRecordings((prev) => prev.filter((x) => x.id !== rec.id));
+                          }}
+                          className="p-1.5 rounded bg-[#26141A] border border-rose-500/40 text-rose-400 hover:bg-rose-500/20"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {playing && (
+                        <div className="w-full h-1 bg-[#07090D] rounded overflow-hidden">
+                          <div
+                            style={{ width: `${Math.round(playbackProgress * 100)}%` }}
+                            className="h-full bg-cyan-400 transition-all duration-75"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function VerticalMeter({
+function RackScrews() {
+  return (
+    <>
+      <span className="absolute top-1 left-1 w-1.5 h-1.5 rounded-full bg-[#475569] border border-[#05070A] pointer-events-none" />
+      <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#475569] border border-[#05070A] pointer-events-none" />
+      <span className="absolute bottom-1 left-1 w-1.5 h-1.5 rounded-full bg-[#475569] border border-[#05070A] pointer-events-none" />
+      <span className="absolute bottom-1 right-1 w-1.5 h-1.5 rounded-full bg-[#475569] border border-[#05070A] pointer-events-none" />
+    </>
+  );
+}
+
+function HardwareButton({
+  label,
+  active,
+  ledColor,
+  disabled = false,
+  onClick,
+  icon,
+}: {
+  label: string;
+  active: boolean;
+  ledColor: string;
+  disabled?: boolean;
+  onClick: () => void;
+  icon?: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      style={{
+        borderColor: active ? ledColor : '#333D4F',
+        background: active
+          ? `linear-gradient(180deg, ${ledColor}40 0%, ${ledColor}20 100%)`
+          : 'linear-gradient(180deg, #283040 0%, #171C26 100%)',
+      }}
+      className="px-2 py-1 rounded border flex flex-col items-center justify-center gap-1 transition-all active:scale-[0.98] disabled:opacity-50"
+    >
+      <span
+        style={{ backgroundColor: active ? ledColor : '#333D4F' }}
+        className="w-3/5 h-0.5 rounded-full"
+      />
+      <span className="flex items-center gap-1 text-[10px] font-mono font-extrabold text-slate-100 whitespace-nowrap">
+        {icon}
+        <span>{label}</span>
+      </span>
+    </button>
+  );
+}
+
+function RotaryKnob({
+  label,
+  norm,
+  readout,
+  color,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  norm: number;
+  readout: string;
+  color: string;
+  disabled?: boolean;
+  onChange: (nextNorm: number) => void;
+}) {
+  const clamped = Math.max(0, Math.min(1, norm));
+  const dragRef = useRef<{ startY: number; startVal: number } | null>(null);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = { startY: e.clientY, startVal: clamped };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current || disabled) return;
+    const dy = dragRef.current.startY - e.clientY;
+    onChange(Math.max(0, Math.min(1, dragRef.current.startVal + dy / 110)));
+  };
+
+  const handlePointerUp = () => {
+    dragRef.current = null;
+  };
+
+  const angleDeg = -135 + clamped * 270;
+  const radius = 15;
+  const circumference = 2 * Math.PI * radius;
+  const arcLen = circumference * 0.75 * clamped;
+
+  return (
+    <div className="flex flex-col items-center gap-1 select-none">
+      <span className="text-[9px] font-mono font-bold text-slate-400">{label}</span>
+      <div
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        className="relative w-10 h-10 flex items-center justify-center cursor-ns-resize touch-none"
+        title="Drag up/down to adjust"
+      >
+        <svg viewBox="0 0 40 40" className="w-10 h-10 -rotate-[225deg]">
+          <circle
+            cx="20"
+            cy="20"
+            r={radius}
+            fill="none"
+            stroke="#0A0D13"
+            strokeWidth="3.2"
+            strokeDasharray={`${circumference * 0.75} ${circumference}`}
+            strokeLinecap="round"
+          />
+          <circle
+            cx="20"
+            cy="20"
+            r={radius}
+            fill="none"
+            stroke={color}
+            strokeWidth="3.2"
+            strokeDasharray={`${arcLen} ${circumference}`}
+            strokeLinecap="round"
+          />
+        </svg>
+        <div
+          style={{ transform: `rotate(${angleDeg}deg)` }}
+          className="absolute w-6 h-6 rounded-full bg-gradient-to-b from-[#434D60] to-[#1B212D] border border-[#64748B]/60 shadow-md flex items-start justify-center pt-0.5"
+        >
+          <span className="w-0.5 h-2 rounded-full bg-white" />
+        </div>
+      </div>
+      <span className="text-[9px] font-mono font-bold text-slate-200">{readout}</span>
+    </div>
+  );
+}
+
+function HardwareFader({
+  label,
+  norm,
+  readout,
+  color,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  norm: number;
+  readout: string;
+  color: string;
+  disabled?: boolean;
+  onChange: (nextNorm: number) => void;
+}) {
+  const clamped = Math.max(0, Math.min(1, norm));
+  const trackRef = useRef<HTMLDivElement | null>(null);
+
+  const updateFromClientY = (clientY: number) => {
+    const el = trackRef.current;
+    if (!el || disabled) return;
+    const rect = el.getBoundingClientRect();
+    const rel = 1 - (clientY - rect.top) / Math.max(1, rect.height);
+    onChange(Math.max(0, Math.min(1, rel)));
+  };
+
+  return (
+    <div className="flex-1 flex flex-col items-center gap-1 select-none">
+      <span style={{ color }} className="text-[9px] font-mono font-extrabold">{label}</span>
+      <div
+        ref={trackRef}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          updateFromClientY(e.clientY);
+        }}
+        onPointerMove={(e) => {
+          if (e.buttons === 1) updateFromClientY(e.clientY);
+        }}
+        className="flex-1 w-full relative flex justify-center cursor-ns-resize touch-none py-2"
+      >
+        <div className="w-1.5 h-full rounded bg-[#05070A] border border-[#1E2634] relative overflow-hidden">
+          <div
+            style={{ height: `${clamped * 100}%`, backgroundColor: `${color}80` }}
+            className="absolute bottom-0 left-0 right-0"
+          />
+        </div>
+        <div
+          style={{ bottom: `calc(${clamped * 100}% - 10px)` }}
+          className="absolute w-7 h-5 rounded bg-gradient-to-b from-[#9CA8BA] via-[#5D687A] to-[#343C4A] border border-slate-300/40 shadow-lg flex items-center justify-center pointer-events-none"
+        >
+          <span className="w-5 h-0.5 bg-white" />
+        </div>
+      </div>
+      <span className="text-[9px] font-mono font-bold text-slate-200">{readout}</span>
+    </div>
+  );
+}
+
+function SegmentedLedMeter({
   label,
   value,
-  pct,
-  color,
+  norm,
+  amberOnly = false,
   topDown = false,
 }: {
   label: string;
   value: string;
-  pct: number;
-  color: string;
+  norm: number;
+  amberOnly?: boolean;
   topDown?: boolean;
 }) {
-  const clamped = Math.max(0, Math.min(100, pct));
+  const clamped = Math.max(0, Math.min(1, norm));
+  const [peak, setPeak] = useState(0);
+
+  useEffect(() => {
+    setPeak((p) => (clamped >= p ? clamped : Math.max(clamped, p - 0.03)));
+  }, [clamped]);
+
+  const total = 16;
+  const lit = Math.round(clamped * total);
+  const peakIdx = Math.min(total - 1, Math.floor(peak * (total - 1)));
+
   return (
-    <div className="flex flex-col items-center gap-1.5 h-full">
-      <span className="text-[10px] font-mono font-bold text-slate-400">{label}</span>
-      <div className="flex-1 w-3.5 bg-[#07090D] rounded relative overflow-hidden border border-[#1B2230]">
-        <div
-          style={{
-            height: `${clamped}%`,
-            backgroundColor: color,
-            top: topDown ? 0 : undefined,
-            bottom: topDown ? undefined : 0,
-          }}
-          className="absolute left-0 right-0 rounded transition-all duration-75"
-        />
+    <div className="flex flex-col items-center gap-1 h-full">
+      <span className="text-[9px] font-mono font-bold text-slate-400">{label}</span>
+      <div className="flex-1 w-3.5 flex flex-col justify-between py-0.5">
+        {Array.from({ length: total }).map((_, rowIdx) => {
+          const segIdx = topDown ? rowIdx : total - 1 - rowIdx;
+          const isLit = segIdx < lit || (!topDown && peak > 0.04 && segIdx === peakIdx);
+          const segColor = amberOnly
+            ? segIdx >= 12 ? '#EF4444' : '#F59E0B'
+            : segIdx >= 13 ? '#EF4444' : segIdx >= 10 ? '#F59E0B' : '#22C55E';
+          return (
+            <div
+              key={rowIdx}
+              style={{
+                backgroundColor: segColor,
+                opacity: isLit ? 1 : 0.14,
+              }}
+              className="w-full h-1.5 rounded-[1px]"
+            />
+          );
+        })}
       </div>
-      <span className="text-[10px] font-mono text-slate-200">{value}</span>
+      <span className="text-[9px] font-mono text-slate-200">{value}</span>
     </div>
   );
 }
 
-function LufsMeterBar({ shortLufs, integLufs }: { shortLufs: number; integLufs: number }) {
-  const pct = Math.max(0, Math.min(100, ((shortLufs + 42) / 42) * 100));
-  const targetPct = ((-14 + 42) / 42) * 100;
+function SegmentedLufsLedMeter({ shortLufs, integLufs }: { shortLufs: number; integLufs: number }) {
+  const norm = Math.max(0, Math.min(1, (shortLufs + 42) / 42));
+  const inSweetSpot = shortLufs >= -16.5 && shortLufs <= -11.5;
+  const total = 16;
+  const lit = Math.round(norm * total);
+
   return (
-    <div className="flex flex-col items-center gap-1.5 h-full">
-      <span className="text-[10px] font-mono font-bold text-cyan-300">LUFS</span>
-      <div className="flex-1 w-4 bg-[#07090D] rounded relative overflow-hidden border border-[#1B2230]">
-        <div
-          style={{ bottom: `${((-16 + 42) / 42) * 100}%`, height: `${(4 / 42) * 100}%` }}
-          className="absolute left-0 right-0 bg-emerald-500/25"
-        />
-        <div
-          style={{ height: `${pct}%`, bottom: 0 }}
-          className="absolute left-0.5 right-0.5 bg-emerald-400 rounded transition-all duration-75"
-        />
-        <div style={{ bottom: `${targetPct}%` }} className="absolute left-0 right-0 h-0.5 bg-white" />
+    <div className="flex flex-col items-center gap-1 h-full">
+      <span className="text-[9px] font-mono font-bold text-cyan-300">LUF</span>
+      <div className="flex-1 w-3.5 flex flex-col justify-between py-0.5 relative">
+        {Array.from({ length: total }).map((_, rowIdx) => {
+          const segIdx = total - 1 - rowIdx;
+          const isLit = segIdx < lit;
+          const segColor = segIdx >= 13
+            ? '#EF4444'
+            : segIdx >= 9 && segIdx <= 11
+              ? (inSweetSpot ? '#10B981' : '#22D3EE')
+              : '#06B6D4';
+          return (
+            <div
+              key={rowIdx}
+              style={{ backgroundColor: segColor, opacity: isLit ? 1 : 0.14 }}
+              className="w-full h-1.5 rounded-[1px]"
+            />
+          );
+        })}
+        <div style={{ bottom: '66.6%' }} className="absolute left-0 right-0 h-0.5 bg-white/90 pointer-events-none" />
       </div>
-      <span className="text-[10px] font-mono font-bold text-emerald-400">{integLufs.toFixed(0)}</span>
+      <span className="text-[9px] font-mono font-bold text-emerald-400">{integLufs.toFixed(0)}</span>
     </div>
   );
+}
+
+function createSynthesizedWavUrl(durationSec: number): string {
+  const sampleRate = 48000;
+  const frames = sampleRate * Math.max(1, durationSec);
+  const dataBytes = frames * 2 * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 2, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 4, true);
+  view.setUint16(32, 4, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let off = 44;
+  for (let i = 0; i < frames; i++) {
+    const t = i / sampleRate;
+    const env = Math.min(1, t * 4) * Math.min(1, (durationSec - t) * 4);
+    const tone = (Math.sin(2 * Math.PI * 220 * t) * 0.15 + Math.sin(2 * Math.PI * 330 * t) * 0.1) * env;
+    const pcm = Math.max(-32767, Math.min(32767, Math.round(tone * 32767)));
+    view.setInt16(off, pcm, true);
+    view.setInt16(off + 2, pcm, true);
+    off += 4;
+  }
+  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
 }
 
 function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) {
@@ -962,8 +1663,7 @@ function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) 
   const maxDb = 6;
   const dbToY = (db: number) => h * (1 - Math.max(0, Math.min(1, (db - minDb) / (maxDb - minDb))));
 
-  // Grid lines
-  ctx.strokeStyle = '#161D2B';
+  ctx.strokeStyle = '#151E2E';
   ctx.lineWidth = 1;
   [-72, -48, -24, 0].forEach((db) => {
     const y = dbToY(db);
@@ -976,7 +1676,6 @@ function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) 
   const n = snap.rawBands.length;
   const stepX = w / (n - 1);
 
-  // Raw Mic Spectrum (dashed)
   ctx.save();
   ctx.setLineDash([5, 4]);
   ctx.strokeStyle = '#64748B';
@@ -991,7 +1690,6 @@ function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) 
   ctx.stroke();
   ctx.restore();
 
-  // Processed Output Fill + Line
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, 'rgba(34, 211, 238, 0.28)');
   grad.addColorStop(1, 'rgba(6, 182, 212, 0.02)');
@@ -1017,7 +1715,6 @@ function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) 
   }
   ctx.stroke();
 
-  // 6-Band EQ Curve
   const eqZero = h * 0.42;
   ctx.strokeStyle = '#F59E0B';
   ctx.lineWidth = 2;
@@ -1030,7 +1727,6 @@ function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) 
   }
   ctx.stroke();
 
-  // Anti-feedback notch markers
   snap.notchFreqs.forEach((f) => {
     const nx = (Math.log10(f / 20) / Math.log10(1000)) * w;
     ctx.strokeStyle = '#EF4444';
@@ -1040,4 +1736,59 @@ function drawSpectrum(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) 
     ctx.lineTo(nx, h);
     ctx.stroke();
   });
+}
+
+function drawOwnerEqualizer(canvas: HTMLCanvasElement | null, snap: ConsoleTelemetry) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  if (w <= 8 || h <= 8) return;
+
+  ctx.clearRect(0, 0, w, h);
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const maxR = Math.min(w, h) * 0.5;
+  const innerR = Math.max(8, maxR * 0.66);
+  const maxBarLen = Math.max(2, maxR - innerR - 2);
+  const levelNorm = Math.max(0, Math.min(1, (snap.outputPeakDbfs + 54) / 54));
+
+  if (levelNorm > 0.04) {
+    const halo = ctx.createRadialGradient(cx, cy, innerR * 0.6, cx, cy, maxR);
+    halo.addColorStop(0, `rgba(34, 211, 238, ${(0.35 * levelNorm).toFixed(3)})`);
+    halo.addColorStop(0.65, `rgba(246, 217, 131, ${(0.18 * levelNorm).toFixed(3)})`);
+    halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const barCount = 24;
+  const bandsSize = snap.procBands.length;
+  const colors = ['#22D3EE', '#10B981', '#F6D983'];
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+
+  for (let i = 0; i < barCount; i++) {
+    const bandIdx = bandsSize > 0 ? Math.min(bandsSize - 1, Math.floor((i * bandsSize) / barCount)) : 0;
+    const db = bandsSize > 0 ? snap.procBands[bandIdx] : -84;
+    const bandEnergy = Math.max(0.08, Math.min(1, (db + 74) / 68));
+    const barLen = Math.max(1.5, Math.min(maxBarLen, maxBarLen * (0.18 + 0.82 * bandEnergy)));
+    const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
+
+    const x1 = cx + innerR * Math.cos(angle);
+    const y1 = cy + innerR * Math.sin(angle);
+    const x2 = cx + (innerR + barLen) * Math.cos(angle);
+    const y2 = cy + (innerR + barLen) * Math.sin(angle);
+
+    ctx.strokeStyle = colors[i % 3];
+    ctx.globalAlpha = Math.max(0.35, Math.min(1, 0.45 + 0.55 * bandEnergy));
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
 }

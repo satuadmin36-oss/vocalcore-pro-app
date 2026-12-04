@@ -53,6 +53,7 @@ struct DspControlParams {
     float manualCompAmount = 0.55f;      // 0..1
     float manualReverbMix = 0.28f;       // 0..1
     float manualDelayMix = 0.14f;        // 0..1
+    float manualDoublerAmount = 0.55f;   // 0..1
     float delayBpm = 120.0f;
     std::array<float, 6> manualEqDb{};   // 110, 290, 650, 1800, 3200, 10500 Hz
 };

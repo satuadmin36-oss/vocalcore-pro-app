@@ -99,6 +99,7 @@ object NativeDspBridge {
         manualCompAmount: Float,
         manualReverbMix: Float,
         manualDelayMix: Float,
+        manualDoublerAmount: Float,
         delayBpm: Float,
         manualEqDbArray: FloatArray
     )
@@ -118,6 +119,7 @@ object NativeDspBridge {
 
     external fun nativeSetRecording(active: Boolean)
     external fun nativeDrainRecordedAudio(outBuffer: FloatArray): Int
+    external fun nativeFinalizeWavFile(filePath: String): Boolean
 
     external fun nativeReadTelemetry(outPacked: FloatArray)
     external fun nativePopActionEvent(outEvent: FloatArray): Boolean
@@ -167,6 +169,7 @@ object NativeDspBridge {
         manualCompAmount: Float,
         manualReverbMix: Float,
         manualDelayMix: Float,
+        manualDoublerAmount: Float,
         delayBpm: Float,
         manualEqDbArray: FloatArray
     ) {
@@ -184,6 +187,7 @@ object NativeDspBridge {
                 manualCompAmount,
                 manualReverbMix,
                 manualDelayMix,
+                manualDoublerAmount,
                 delayBpm,
                 manualEqDbArray
             )
@@ -261,6 +265,15 @@ object NativeDspBridge {
             nativeDrainRecordedAudio(outBuffer)
         } catch (_: Throwable) {
             0
+        }
+    }
+
+    fun safeFinalizeWavFile(filePath: String): Boolean {
+        if (!isLoaded) return false
+        return try {
+            nativeFinalizeWavFile(filePath)
+        } catch (_: Throwable) {
+            false
         }
     }
 

@@ -25,8 +25,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontFamily
@@ -48,167 +47,175 @@ import com.vocalcore.console.DefaultSoundboardPads
 import com.vocalcore.console.SoundboardPadConfig
 import com.vocalcore.console.ui.theme.ConsoleColors
 
+/**
+ * Hardware Backlit 8-Pad Soundboard Deck (2x4 silicone pads for crisp 20:9 readability).
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SoundboardPanel(
     pads: List<SoundboardPadConfig>,
     playingMask: Int,
-    soundboardMasterGain: Float,
     controlsLocked: Boolean,
     onTriggerPad: (Int) -> Unit,
     onToggleLoop: (Int) -> Unit,
     onFadeOutAll: () -> Unit,
-    onMasterGainChange: (Float) -> Unit,
     onImportAudioClick: (Int) -> Unit,
     onCustomizePad: (Int, String, Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var editingPad by remember { mutableStateOf<SoundboardPadConfig?>(null) }
 
-    Column(
-        modifier = modifier
-            .background(ConsoleColors.PanelBg, RoundedCornerShape(10.dp))
-            .border(1.dp, ConsoleColors.BezelBorder, RoundedCornerShape(10.dp))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    HardwareChassisPanel(
+        modifier = modifier,
+        cornerRadius = 8.dp,
+        showScrews = true
     ) {
-        // Header + Fade-Out + Master Fader
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Text(
-                text = "8-PAD SOUNDBOARD & BGM DECK",
-                color = ConsoleColors.TextPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp
-            )
-
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "BGM ${(soundboardMasterGain * 100).toInt()}%",
-                    color = ConsoleColors.TextSecondary,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace
+                    text = "8-PAD SFX DECK",
+                    color = ConsoleColors.TextPrimary,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    letterSpacing = 0.6.sp,
+                    maxLines = 1,
+                    softWrap = false
                 )
-                Slider(
-                    value = soundboardMasterGain,
-                    onValueChange = { if (!controlsLocked) onMasterGainChange(it) },
-                    valueRange = 0f..1.25f,
+
+                HardwarePushButton(
+                    label = "FADE OUT",
+                    active = playingMask != 0,
+                    ledColor = ConsoleColors.AmberWarn,
                     enabled = !controlsLocked,
-                    modifier = Modifier.width(100.dp).height(24.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = ConsoleColors.CyanBright,
-                        activeTrackColor = ConsoleColors.CyanAccent
-                    )
-                )
-                Button(
                     onClick = onFadeOutAll,
-                    enabled = !controlsLocked,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF28191D)),
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.height(28.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                ) {
-                    Text("FADE OUT", color = ConsoleColors.AmberWarn, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
+                    height = 22.dp
+                )
             }
-        }
 
-        // 2x4 Grid of Touch Pads (Hold/Long-press opens import & label customization)
-        Column(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            for (row in 0 until 2) {
-                Row(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    for (col in 0 until 4) {
-                        val idx = row * 4 + col
-                        val pad = pads[idx]
-                        val isPlaying = (playingMask and (1 shl idx)) != 0
-                        val padColor = Color(pad.colorHex)
+            // 4 rows x 2 columns so every pad has wide readable label & zero clipping
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                for (row in 0 until 4) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        for (col in 0 until 2) {
+                            val idx = row * 2 + col
+                            val pad = pads[idx]
+                            val isPlaying = (playingMask and (1 shl idx)) != 0
+                            val padColor = Color(pad.colorHex)
+                            val padShape = RoundedCornerShape(5.dp)
 
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (isPlaying) padColor.copy(alpha = 0.34f)
-                                    else ConsoleColors.SurfaceElevated
-                                )
-                                .border(
-                                    width = if (isPlaying) 2.dp else 1.dp,
-                                    color = if (isPlaying) padColor else padColor.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                                .combinedClickable(
-                                    enabled = !controlsLocked,
-                                    onClick = { onTriggerPad(idx) },
-                                    onLongClick = { editingPad = pad }
-                                )
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "P${idx + 1}",
-                                        color = padColor,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        IconButton(
-                                            onClick = { onToggleLoop(idx) },
-                                            enabled = !controlsLocked,
-                                            modifier = Modifier.height(20.dp).width(20.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Repeat,
-                                                contentDescription = "Loop",
-                                                tint = if (pad.loopEnabled) ConsoleColors.CyanBright else ConsoleColors.TextMuted,
-                                                modifier = Modifier.height(13.dp)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(padShape)
+                                    .background(
+                                        if (isPlaying) {
+                                            Brush.verticalGradient(
+                                                listOf(padColor.copy(alpha = 0.45f), padColor.copy(alpha = 0.22f))
+                                            )
+                                        } else {
+                                            Brush.verticalGradient(
+                                                listOf(Color(0xFF232A38), Color(0xFF151A24))
                                             )
                                         }
-                                        IconButton(
-                                            onClick = { editingPad = pad },
-                                            enabled = !controlsLocked,
-                                            modifier = Modifier.height(20.dp).width(20.dp)
+                                    )
+                                    .border(
+                                        width = if (isPlaying) 1.5.dp else 1.dp,
+                                        color = if (isPlaying) padColor else padColor.copy(alpha = 0.48f),
+                                        shape = padShape
+                                    )
+                                    .combinedClickable(
+                                        enabled = !controlsLocked,
+                                        onClick = { onTriggerPad(idx) },
+                                        onLongClick = { editingPad = pad }
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = "Edit Pad",
-                                                tint = ConsoleColors.TextMuted,
-                                                modifier = Modifier.height(12.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(10.dp)
+                                                    .height(2.5.dp)
+                                                    .clip(RoundedCornerShape(1.dp))
+                                                    .background(if (isPlaying) padColor else padColor.copy(alpha = 0.55f))
                                             )
+                                            Text(
+                                                text = "P${idx + 1}",
+                                                color = padColor,
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = FontFamily.Monospace
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            IconButton(
+                                                onClick = { onToggleLoop(idx) },
+                                                enabled = !controlsLocked,
+                                                modifier = Modifier.height(16.dp).width(16.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Repeat,
+                                                    contentDescription = "Loop",
+                                                    tint = if (pad.loopEnabled) ConsoleColors.CyanBright else ConsoleColors.TextMuted,
+                                                    modifier = Modifier.height(11.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { editingPad = pad },
+                                                enabled = !controlsLocked,
+                                                modifier = Modifier.height(16.dp).width(16.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Edit,
+                                                    contentDescription = "Edit Pad",
+                                                    tint = ConsoleColors.TextMuted,
+                                                    modifier = Modifier.height(10.dp)
+                                                )
+                                            }
                                         }
                                     }
-                                }
 
-                                Text(
-                                    text = pad.label,
-                                    color = ConsoleColors.TextPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                    Text(
+                                        text = pad.label,
+                                        color = if (isPlaying) Color.White else ConsoleColors.TextPrimary,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -217,7 +224,6 @@ fun SoundboardPanel(
         }
     }
 
-    // Pad customization + local MP3/WAV import dialog
     editingPad?.let { pad ->
         var labelText by remember(pad.index) { mutableStateOf(pad.label) }
         var selectedColorHex by remember(pad.index) { mutableStateOf(pad.colorHex) }

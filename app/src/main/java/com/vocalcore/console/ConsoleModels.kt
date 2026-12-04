@@ -13,6 +13,7 @@ data class DspSceneParams(
     val manualCompAmount: Float = 0.55f,
     val manualReverbMix: Float = 0.24f,
     val manualDelayMix: Float = 0.10f,
+    val manualDoublerAmount: Float = 0.55f,
     val delayBpm: Float = 120f,
     val manualEqDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f, 0f)
 )
@@ -29,6 +30,7 @@ object ConsolePresets {
         manualCompAmount = 0.55f,
         manualReverbMix = 0.26f,
         manualDelayMix = 0.10f,
+        manualDoublerAmount = 0.55f,
         delayBpm = 120f,
         manualEqDb = listOf(0.5f, -2.5f, -0.5f, 0.8f, 2.2f, 2.0f)
     )
@@ -44,6 +46,7 @@ object ConsolePresets {
         manualCompAmount = 0.62f,
         manualReverbMix = 0.44f,
         manualDelayMix = 0.20f,
+        manualDoublerAmount = 0.68f,
         delayBpm = 78f,
         manualEqDb = listOf(2.0f, -2.0f, 0.0f, 1.0f, 2.0f, 2.8f)
     )
@@ -59,6 +62,7 @@ object ConsolePresets {
         manualCompAmount = 0.72f,
         manualReverbMix = 0.30f,
         manualDelayMix = 0.22f,
+        manualDoublerAmount = 0.62f,
         delayBpm = 132f,
         manualEqDb = listOf(-0.5f, -3.5f, 0.5f, 1.6f, 3.8f, 3.5f)
     )
@@ -74,6 +78,7 @@ object ConsolePresets {
         manualCompAmount = 0.65f,
         manualReverbMix = 0.02f,
         manualDelayMix = 0.0f,
+        manualDoublerAmount = 0.0f,
         delayBpm = 120f,
         manualEqDb = listOf(-1.5f, -3.0f, -1.0f, 1.0f, 2.8f, 1.2f)
     )

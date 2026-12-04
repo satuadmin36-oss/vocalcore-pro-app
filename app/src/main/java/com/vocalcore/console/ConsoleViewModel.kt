@@ -2,10 +2,17 @@ package com.vocalcore.console
 
 import android.Manifest
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,6 +36,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -104,13 +113,116 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     }
     val usbRouteState: StateFlow<UsbAudioRouteState> = usbRouter.routeState
 
+    private val prefs = application.getSharedPreferences("vocalcore_owner_prefs", Context.MODE_PRIVATE)
+    private val _ownerAvatarBitmap = MutableStateFlow<ImageBitmap?>(null)
+    val ownerAvatarBitmap: StateFlow<ImageBitmap?> = _ownerAvatarBitmap.asStateFlow()
+
     private var hasMicPermission = false
+    private var playbackMutedMic = false
     private var telemetryJob: Job? = null
     private val tapTimestamps = ArrayDeque<Long>(6)
     private var nextActionId = 1L
 
     init {
         batteryMonitor.start()
+        loadSavedOwnerPhoto()
+    }
+
+    private fun loadSavedOwnerPhoto() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val ctx = getApplication<Application>()
+                val savedPath = prefs.getString("owner_avatar_path", null)
+                val file = if (!savedPath.isNullOrBlank()) {
+                    File(savedPath)
+                } else {
+                    File(ctx.filesDir, "owner_avatar.jpg")
+                }
+                if (file.exists() && file.length() > 0L) {
+                    val bmp = BitmapFactory.decodeFile(file.absolutePath)
+                    if (bmp != null) {
+                        _ownerAvatarBitmap.value = bmp.asImageBitmap()
+                    }
+                }
+            }
+        }
+    }
+
+    fun saveOwnerPhoto(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val ctx = getApplication<Application>()
+                val dest = File(ctx.filesDir, "owner_avatar.jpg")
+
+                // Copy stream to temp file first so we can read bounds + EXIF reliably
+                val tempFile = File(ctx.cacheDir, "owner_avatar_tmp.img")
+                ctx.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        input.copyTo(output, 16384)
+                    }
+                } ?: return@runCatching
+
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(tempFile.absolutePath, boundsOpts)
+                val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight).coerceAtLeast(1)
+                var sampleSize = 1
+                while (maxDim / sampleSize > 512) {
+                    sampleSize *= 2
+                }
+
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val rawBmp = BitmapFactory.decodeFile(tempFile.absolutePath, decodeOpts) ?: return@runCatching
+
+                val rotationDeg = runCatching {
+                    val exif = ExifInterface(tempFile.absolutePath)
+                    when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                }.getOrDefault(0f)
+
+                val oriented = if (rotationDeg != 0f) {
+                    val m = Matrix().apply { postRotate(rotationDeg) }
+                    Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, m, true).also {
+                        if (it != rawBmp) rawBmp.recycle()
+                    }
+                } else {
+                    rawBmp
+                }
+
+                // Center square crop and scale to crisp 256x256
+                val side = minOf(oriented.width, oriented.height).coerceAtLeast(1)
+                val cropX = (oriented.width - side) / 2
+                val cropY = (oriented.height - side) / 2
+                val square = Bitmap.createBitmap(oriented, cropX, cropY, side, side)
+                val finalBmp = if (side != 256) {
+                    Bitmap.createScaledBitmap(square, 256, 256, true).also {
+                        if (it != square) square.recycle()
+                    }
+                } else {
+                    square
+                }
+                if (oriented != finalBmp && !oriented.isRecycled) oriented.recycle()
+
+                FileOutputStream(dest).use { out ->
+                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    out.flush()
+                }
+                tempFile.delete()
+
+                prefs.edit()
+                    .putString("owner_avatar_path", dest.absolutePath)
+                    .putLong("owner_avatar_updated_ms", System.currentTimeMillis())
+                    .apply()
+
+                _ownerAvatarBitmap.value = finalBmp.asImageBitmap()
+                pushLocalTicker("Owner Photo Updated · IIS NDU", ActionCategory.SYSTEM)
+            }.onFailure {
+                pushLocalTicker("Photo import failed", ActionCategory.FEEDBACK)
+            }
+        }
     }
 
     fun onMicPermissionGranted() {
@@ -191,7 +303,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         val p = _sceneParams.value
         NativeDspBridge.safeUpdateControls(
             autopilotEnabled = p.autopilotEnabled,
-            vocalMute = _vocalMute.value,
+            vocalMute = _vocalMute.value || playbackMutedMic,
             vocalDoublerEnabled = p.vocalDoublerEnabled,
             inputTrimDb = p.inputTrimDb,
             masterOutputGain = _masterOutputGain.value,
@@ -201,6 +313,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
             manualCompAmount = p.manualCompAmount,
             manualReverbMix = p.manualReverbMix,
             manualDelayMix = p.manualDelayMix,
+            manualDoublerAmount = p.manualDoublerAmount,
             delayBpm = p.delayBpm,
             manualEqDbArray = p.manualEqDb.toFloatArray()
         )
@@ -220,6 +333,15 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         _sceneParams.value = _sceneParams.value.copy(autopilotEnabled = next)
         syncControlsToNative()
         pushLocalTicker(if (next) "AUTOPILOT: ACTIVE" else "Manual Override Active", ActionCategory.SYSTEM)
+    }
+
+    fun toggleHostDryMode() {
+        if (_controlsLocked.value) return
+        if (_sceneParams.value.name == ConsolePresets.HostTalkDry.name && !_sceneParams.value.autopilotEnabled) {
+            applyPreset(ConsolePresets.StudioCrystal)
+        } else {
+            applyPreset(ConsolePresets.HostTalkDry)
+        }
     }
 
     fun toggleVocalMute() {
@@ -302,6 +424,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
             manualCompAmount = lerp(a.manualCompAmount, b.manualCompAmount),
             manualReverbMix = lerp(a.manualReverbMix, b.manualReverbMix),
             manualDelayMix = lerp(a.manualDelayMix, b.manualDelayMix),
+            manualDoublerAmount = lerp(a.manualDoublerAmount, b.manualDoublerAmount),
             delayBpm = lerp(a.delayBpm, b.delayBpm),
             manualEqDb = morphedEq
         )
@@ -389,12 +512,32 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleRecording() {
         if (_controlsLocked.value) return
-        sessionRecorder.toggleRecording()
+        sessionRecorder.toggleRecording { exportedMsg ->
+            pushLocalTicker(exportedMsg, ActionCategory.SYSTEM)
+        }
     }
 
     fun setRecordingFormat(format: RecordingFormat) {
         if (_controlsLocked.value) return
         sessionRecorder.setFormat(format)
+    }
+
+    fun togglePlayRecording(path: String) {
+        sessionRecorder.togglePlayback(path) { muteForPlayback ->
+            playbackMutedMic = muteForPlayback
+            syncControlsToNative()
+            if (muteForPlayback) {
+                pushLocalTicker("Playing Recording · Live Mic Auto-Muted", ActionCategory.SYSTEM)
+            }
+        }
+    }
+
+    fun stopRecordingPlayback() {
+        sessionRecorder.stopPlayback()
+    }
+
+    fun shareRecording(uiContext: Context, path: String) {
+        sessionRecorder.shareRecording(uiContext, path)
     }
 
     fun deleteRecording(path: String) {
@@ -410,6 +553,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     override fun onCleared() {
         super.onCleared()
         telemetryJob?.cancel()
+        sessionRecorder.stopPlayback()
         sessionRecorder.stopRecording()
         usbRouter.stopWatchdog()
         batteryMonitor.stop()

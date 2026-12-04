@@ -3,8 +3,8 @@
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    background-color: #07090D;
-    color: #F1F5F9;
+    background-color: #080a0e;
+    color: #f1f5f9;
   }
 
   code, pre, .font-mono {
@@ -13,6 +13,31 @@
   }
 }
 
+.hardware-chassis {
+  background: linear-gradient(180deg, #1b202b 0%, #131720 55%, #0e1118 100%);
+  border: 1px solid #2a3446;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.7),
+    0 6px 18px rgba(0, 0, 0, 0.55);
+}
+
+.gold-nameplate {
+  background: linear-gradient(125deg, #8c6621 0%, #f6d983 32%, #d4a74a 55%, #f6d983 78%, #8c6621 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 214, 0.75),
+    inset 0 -1px 0 rgba(70, 48, 8, 0.7),
+    0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+.oled-bezel {
+  background: #04070c;
+  border: 1.5px solid #202938;
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.9),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
 input[type="range"] {
-  accent-color: #06B6D4;
+  accent-color: #06b6d4;
 }
