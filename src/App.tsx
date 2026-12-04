@@ -8,17 +8,15 @@ import {
   Code2,
   Copy,
   Download,
-  Folder,
-  FolderOpen,
+  ExternalLink,
   HelpCircle,
+  Maximize2,
   Mic,
   MicOff,
-  Minus,
   Music,
   Pause,
   Pencil,
   Play,
-  Plus,
   Radio,
   RefreshCw,
   Repeat,
@@ -254,6 +252,7 @@ export default function App() {
   const [ytError, setYtError] = useState<string | null>(null);
   const [karaokeKeySemitones, setKaraokeKeySemitones] = useState(0);
   const [karaokeVocalCut, setKaraokeVocalCut] = useState(false);
+  const [karaokeTheaterOpen, setKaraokeTheaterOpen] = useState(false);
 
   // Bluetooth Speaker & Audio Output state
   const [bluetoothModalOpen, setBluetoothModalOpen] = useState(false);
@@ -1031,6 +1030,11 @@ export default function App() {
       : 'Terputus';
   const anyBluetoothOrExternal = btConnected || (selectedSinkId !== 'default' && Boolean(activeSpeakerOutput));
 
+  const resolvedYtId = extractYouTubeVideoId(ytInput) || ytVideoId;
+  const youtubeExternalUrl = resolvedYtId
+    ? `https://www.youtube.com/watch?v=${resolvedYtId}`
+    : 'https://www.youtube.com/';
+
   return (
     <div className="min-h-screen bg-[#07090D] text-slate-100 flex flex-col">
       <input
@@ -1057,8 +1061,11 @@ export default function App() {
 
       {/* Top Workspace Bar */}
       <header className="h-14 border-b border-[#1E2634] bg-[#0B0E15] px-4 lg:px-5 flex items-center justify-between gap-4 shrink-0">
-        <div className="text-base font-extrabold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
-          VocalCore Pro Console
+        <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+          <VocalCoreLogoIcon className="w-8 h-8 shrink-0" />
+          <span className="text-base font-extrabold tracking-tight text-slate-100">
+            VocalCore Pro Console
+          </span>
         </div>
 
         <nav className="flex items-center gap-5 text-sm font-medium overflow-x-auto">
@@ -1263,6 +1270,126 @@ export default function App() {
             </div>
           </section>
 
+          {/* 1B. Panel Koneksi BLUETOOTH SPEAKER AKTIF (Terlihat Langsung di Layar Konsol) */}
+          <section className="hardware-chassis rounded-lg px-3 py-2 flex flex-col gap-2 relative">
+            <RackScrews />
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pl-2 pr-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-md border flex items-center justify-center shrink-0 ${
+                    anyBluetoothOrExternal
+                      ? 'bg-cyan-500/20 border-cyan-400/70 text-cyan-300'
+                      : 'bg-[#0A0E15] border-[#293549] text-slate-400'
+                  }`}
+                >
+                  {anyBluetoothOrExternal ? (
+                    <BluetoothConnected className="w-4 h-4" />
+                  ) : (
+                    <Bluetooth className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-mono font-extrabold tracking-wider text-slate-100">
+                      BLUETOOTH SPEAKER
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-mono font-bold ${
+                        anyBluetoothOrExternal ? 'text-emerald-400' : 'text-amber-300'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          anyBluetoothOrExternal ? 'bg-emerald-400 shadow-[0_0_6px_#10B981]' : 'bg-amber-400'
+                        }`}
+                      />
+                      <span>
+                        {anyBluetoothOrExternal ? `Tersambung · ${btHeaderLabel}` : 'Terputus'}
+                      </span>
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    {btStatusNote ||
+                      'Hubungkan speaker aktif via Web Bluetooth atau pilih output audio A2DP perangkat.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={btScanning}
+                  onClick={handleScanBluetoothSpeaker}
+                  className="min-h-[36px] px-3 py-1.5 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                >
+                  <Bluetooth className="w-3.5 h-3.5" />
+                  <span>{btScanning ? 'MENCARI...' : 'CARI / HUBUNGKAN'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!btConnected}
+                  onClick={handleDisconnectBluetooth}
+                  className="min-h-[36px] px-3 py-1.5 rounded border border-rose-500/60 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25 disabled:opacity-40 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <BluetoothOff className="w-3.5 h-3.5" />
+                  <span>PUTUS</span>
+                </button>
+
+                {sinkSupported && audioOutputs.length > 0 && (
+                  <select
+                    aria-label="Pilih Output Speaker Aktif"
+                    value={selectedSinkId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      const found = audioOutputs.find((d) => d.deviceId === id);
+                      handleSelectAudioOutput(id, found?.label || 'Speaker Bluetooth / Sistem');
+                    }}
+                    className="min-h-[36px] max-w-[200px] px-2.5 py-1 rounded bg-[#080C13] border border-[#2C394E] text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
+                  >
+                    {audioOutputs.map((dev, idx) => (
+                      <option key={dev.deviceId || idx} value={dev.deviceId}>
+                        {dev.label || (dev.deviceId === 'default' ? 'Speaker Default Sistem' : `Output Audio #${idx + 1}`)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setBtGuideOpen((v) => !v)}
+                  className={`min-h-[36px] px-2.5 py-1.5 rounded border text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                    btGuideOpen
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                      : 'bg-[#121824] border-[#2A374C] text-cyan-300 hover:border-cyan-400/60'
+                  }`}
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                  <span>PANDUAN</span>
+                </button>
+              </div>
+            </div>
+
+            {btGuideOpen && (
+              <div className="mx-2 mb-1 rounded-md bg-[#080C13] border border-[#223047] px-3 py-2 text-[11px] text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <strong className="text-cyan-300">Panduan Speaker Aktif Bluetooth:</strong>{' '}
+                  1) Nyalakan mode <em>Pairing</em> speaker aktif Anda.{' '}
+                  2) Klik <strong>CARI / HUBUNGKAN</strong> (browser Chrome/Edge) atau pasangkan speaker lewat{' '}
+                  <strong>Pengaturan Bluetooth HP/Laptop</strong> agar audio stereo A2DP otomatis mengalir ke speaker aktif.
+                </div>
+                <button
+                  type="button"
+                  onClick={refreshAudioOutputs}
+                  className="px-2.5 py-1 rounded bg-[#141D2C] border border-[#2E3E57] text-cyan-300 text-[10px] font-mono font-bold whitespace-nowrap self-start sm:self-center cursor-pointer flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Segarkan Output</span>
+                </button>
+              </div>
+            )}
+          </section>
+
           {/* 2. Main 4-Bay Physical Console Desk */}
           <section className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-2.5 min-h-[520px]">
             {/* BAY 1 (5 cols): Layar Utama Dual Mode (OLED FFT Spectrum <-> Karaoke YouTube) + 7 Knobs + Scene Morph */}
@@ -1270,30 +1397,30 @@ export default function App() {
               <div className="flex-1 oled-bezel rounded-lg p-2.5 flex flex-col gap-1.5">
                 {/* Screen Top Mode Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-                  <div className="flex items-center gap-1 bg-[#080C14] border border-[#1E293B] rounded p-0.5">
+                  <div className="flex items-center gap-1.5 bg-[#080C14] border border-[#243248] rounded-md p-1">
                     <button
                       type="button"
                       onClick={() => setLeftScreenMode('fft')}
-                      className={`px-2 py-1 rounded flex items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded flex items-center gap-1.5 text-[11px] font-extrabold transition-colors cursor-pointer ${
                         leftScreenMode === 'fft'
-                          ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/50'
-                          : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                          ? 'bg-cyan-500 text-slate-950 shadow'
+                          : 'text-slate-300 hover:text-white bg-[#101724]'
                       }`}
                     >
-                      <Tv className="w-3 h-3" />
+                      <Tv className="w-3.5 h-3.5" />
                       <span>OLED FFT</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setLeftScreenMode('karaoke')}
-                      className={`px-2 py-1 rounded flex items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded flex items-center gap-1.5 text-[11px] font-extrabold transition-colors cursor-pointer ${
                         leftScreenMode === 'karaoke'
-                          ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50'
-                          : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                          ? 'bg-amber-400 text-slate-950 shadow'
+                          : 'text-slate-300 hover:text-white bg-[#101724]'
                       }`}
                     >
-                      <Music className="w-3 h-3" />
-                      <span>KARAOKE YOUTUBE</span>
+                      <Music className="w-3.5 h-3.5" />
+                      <span>KARAOKE YT</span>
                     </button>
                   </div>
 
@@ -1374,7 +1501,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* KARAOKE YOUTUBE Mode View */}
+                {/* KARAOKE YT Mode View */}
                 <div
                   className={
                     leftScreenMode === 'karaoke'
@@ -1382,8 +1509,8 @@ export default function App() {
                       : 'hidden'
                   }
                 >
-                  {/* URL Input Bar */}
-                  <div className="flex items-center gap-1.5">
+                  {/* URL Input Bar + Tombol PUTAR + LAYAR PENUH */}
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <input
                       type="text"
                       value={ytInput}
@@ -1391,16 +1518,46 @@ export default function App() {
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') handleLoadYouTubeKaraoke();
                       }}
-                      placeholder="Tempel link YouTube atau ID video..."
-                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-[#0A0F18] border border-[#243248] text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                      placeholder="Tempel link URL YouTube atau ID video..."
+                      className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded bg-[#0A0F18] border border-[#243248] text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
                     />
                     <button
                       type="button"
                       onClick={() => handleLoadYouTubeKaraoke()}
-                      className="px-3 py-1.5 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold whitespace-nowrap cursor-pointer"
+                      className="px-3 py-1.5 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold whitespace-nowrap flex items-center gap-1 cursor-pointer"
                     >
-                      Muat Video
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>PUTAR</span>
                     </button>
+                    <a
+                      href={youtubeExternalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        if (ytPlaying) {
+                          try {
+                            ytPlayerRef.current?.pauseVideo();
+                            setYtPlaying(false);
+                          } catch {
+                            // ignore
+                          }
+                        }
+                        pushAction(
+                          resolvedYtId
+                            ? `Membuka YouTube Layar Penuh (${resolvedYtId})`
+                            : 'Membuka Halaman Utama YouTube'
+                        );
+                      }}
+                      title={
+                        resolvedYtId
+                          ? 'Buka video ini langsung di YouTube (Layar Penuh)'
+                          : 'Buka halaman utama YouTube di tab baru / aplikasi YouTube'
+                      }
+                      className="px-3 py-1.5 rounded bg-gradient-to-r from-violet-500 to-cyan-500 hover:brightness-110 text-slate-950 text-xs font-extrabold whitespace-nowrap flex items-center gap-1 cursor-pointer shadow"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>LAYAR PENUH</span>
+                    </a>
                     <button
                       type="button"
                       onClick={() => handleLoadYouTubeKaraoke('https://www.youtube.com/watch?v=M7lc1UVf-VE')}
@@ -1427,60 +1584,80 @@ export default function App() {
                       <div className="text-center px-4 py-3 space-y-1.5">
                         <Music className="w-7 h-7 text-amber-300/80 mx-auto" />
                         <p className="text-xs font-bold text-slate-200">
-                          Layar Karaoke YouTube Langsung
+                          Pemutar Karaoke YouTube Langsung
                         </p>
                         <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                          Tempel link <span className="font-mono text-cyan-300">youtube.com/watch?v=...</span>,{' '}
-                          <span className="font-mono text-cyan-300">youtu.be/...</span>, atau ID video lalu tekan{' '}
-                          <strong>Muat Video</strong>. Volume otomatis mengikuti fader <strong>BGM</strong>.
+                          Tempel link <span className="font-mono text-cyan-300">youtube.com/watch?v=...</span> atau{' '}
+                          <span className="font-mono text-cyan-300">youtu.be/...</span> lalu klik{' '}
+                          <strong>PUTAR</strong> atau <strong>LAYAR PENUH</strong> untuk buka langsung di YouTube.
                         </p>
                       </div>
                     )}
                   </div>
 
-                  {/* Quick Karaoke Controls: Play/Pause, Nada / Key (-/+), Vocal Cut, BGM Sync */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 items-center text-[10px] font-mono">
+                  {/* Quick Karaoke Controls: Jeda/Putar, Perbesar App, Nada/Key (-/+), KARAOKE / VOCAL CUT, BGM Sync */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
                     <button
                       type="button"
                       disabled={!ytVideoId}
                       onClick={handleToggleYouTubePlay}
-                      className="min-h-[34px] px-2 py-1 rounded border border-[#2B394F] bg-[#121925] text-slate-100 hover:border-cyan-400/60 disabled:opacity-40 flex items-center justify-center gap-1 font-bold cursor-pointer"
+                      className="min-h-[34px] px-2.5 py-1 rounded border border-[#2B394F] bg-[#121925] text-slate-100 hover:border-cyan-400/60 disabled:opacity-40 flex items-center justify-center gap-1 font-bold cursor-pointer"
                     >
                       {ytPlaying ? <Pause className="w-3 h-3 text-amber-300" /> : <Play className="w-3 h-3 text-emerald-300" />}
-                      <span>{ytPlaying ? 'JEDA' : 'PUTAR'}</span>
+                      <span>{ytPlaying ? 'JEDA' : 'LANJUT'}</span>
                     </button>
 
-                    <div className="min-h-[34px] px-1.5 py-1 rounded border border-[#2B394F] bg-[#0E141E] flex items-center justify-between gap-1">
+                    {resolvedYtId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (ytPlaying) {
+                            try {
+                              ytPlayerRef.current?.pauseVideo();
+                              setYtPlaying(false);
+                            } catch {
+                              // ignore
+                            }
+                          }
+                          setKaraokeTheaterOpen(true);
+                        }}
+                        title="Perbesar pemutar karaoke di dalam aplikasi"
+                        className="min-h-[34px] px-2.5 py-1 rounded border border-violet-400/50 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25 flex items-center gap-1 font-bold cursor-pointer"
+                      >
+                        <Maximize2 className="w-3 h-3" />
+                        <span>MODE TEATER</span>
+                      </button>
+                    )}
+
+                    <div className="min-h-[34px] px-2 py-1 rounded border border-[#2B394F] bg-[#0E141E] flex items-center gap-1.5">
                       <span className="text-slate-400 font-bold">KEY</span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = Math.max(-6, karaokeKeySemitones - 1);
-                            setKaraokeKeySemitones(next);
-                            pushAction(`Nada / Key Karaoke: ${next > 0 ? `+${next}` : next} st`);
-                          }}
-                          className="w-6 h-6 rounded bg-[#1A2434] border border-[#31415A] text-slate-100 hover:border-cyan-400 flex items-center justify-center cursor-pointer"
-                          aria-label="Turunkan Nada Key"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="min-w-[26px] text-center font-bold text-cyan-300">
-                          {karaokeKeySemitones > 0 ? `+${karaokeKeySemitones}` : karaokeKeySemitones}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = Math.min(6, karaokeKeySemitones + 1);
-                            setKaraokeKeySemitones(next);
-                            pushAction(`Nada / Key Karaoke: ${next > 0 ? `+${next}` : next} st`);
-                          }}
-                          className="w-6 h-6 rounded bg-[#1A2434] border border-[#31415A] text-slate-100 hover:border-cyan-400 flex items-center justify-center cursor-pointer"
-                          aria-label="Naikkan Nada Key"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = Math.max(-6, karaokeKeySemitones - 1);
+                          setKaraokeKeySemitones(next);
+                          pushAction(`Nada / Key Karaoke: ${next > 0 ? `+${next}` : next} st`);
+                        }}
+                        className="w-6 h-6 rounded bg-[#1A2434] border border-[#31415A] text-slate-100 hover:border-cyan-400 font-extrabold cursor-pointer"
+                        aria-label="Turunkan Nada Key"
+                      >
+                        -
+                      </button>
+                      <span className="min-w-[26px] text-center font-bold text-cyan-300">
+                        {karaokeKeySemitones > 0 ? `+${karaokeKeySemitones}` : karaokeKeySemitones}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = Math.min(6, karaokeKeySemitones + 1);
+                          setKaraokeKeySemitones(next);
+                          pushAction(`Nada / Key Karaoke: ${next > 0 ? `+${next}` : next} st`);
+                        }}
+                        className="w-6 h-6 rounded bg-[#1A2434] border border-[#31415A] text-slate-100 hover:border-cyan-400 font-extrabold cursor-pointer"
+                        aria-label="Naikkan Nada Key"
+                      >
+                        +
+                      </button>
                     </div>
 
                     <button
@@ -1488,18 +1665,18 @@ export default function App() {
                       onClick={() => {
                         const next = !karaokeVocalCut;
                         setKaraokeVocalCut(next);
-                        pushAction(next ? 'Mode Karaoke Vocal Cut: AKTIF' : 'Mode Karaoke Vocal Cut: MATI');
+                        pushAction(next ? 'KARAOKE / VOCAL CUT: AKTIF' : 'KARAOKE / VOCAL CUT: MATI');
                       }}
-                      className={`min-h-[34px] px-2 py-1 rounded border font-bold cursor-pointer transition-colors ${
+                      className={`flex-1 min-h-[34px] px-2.5 py-1 rounded border font-bold cursor-pointer transition-colors whitespace-nowrap ${
                         karaokeVocalCut
-                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                          : 'bg-[#121925] border-[#2B394F] text-slate-300 hover:border-amber-400/50'
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          : 'bg-[#121925] border-[#2B394F] text-slate-200 hover:border-amber-400/50'
                       }`}
                     >
-                      VOCAL CUT: {karaokeVocalCut ? 'ON' : 'OFF'}
+                      KARAOKE / VOCAL CUT: {karaokeVocalCut ? 'ON' : 'OFF'}
                     </button>
 
-                    <div className="min-h-[34px] px-2 py-1 rounded border border-[#233044] bg-[#0B1018] flex items-center justify-between text-slate-300">
+                    <div className="min-h-[34px] px-2.5 py-1 rounded border border-[#233044] bg-[#0B1018] flex items-center gap-1.5 text-slate-300">
                       <span className="text-slate-400">BGM</span>
                       <span className="text-amber-300 font-bold">{effectiveBgmVolumePct}%</span>
                     </div>
@@ -1847,10 +2024,10 @@ export default function App() {
                             <button
                               type="button"
                               onClick={(e) => { e.stopPropagation(); handleImportPadClick(pad.index); }}
-                              title="Impor MP3/WAV"
-                              className="p-0.5 rounded text-slate-500 hover:text-slate-200 cursor-pointer"
+                              title="Impor Audio MP3/WAV ke Pad"
+                              className="p-0.5 rounded text-cyan-300/80 hover:text-cyan-200 cursor-pointer"
                             >
-                              <FolderOpen className="w-3 h-3" />
+                              <PadTrackImportIcon className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </div>
@@ -1916,7 +2093,7 @@ export default function App() {
                     active={playingRecId !== null}
                     ledColor="#22D3EE"
                     onClick={() => setRecordingsOpen(true)}
-                    icon={<Folder className="w-3 h-3" />}
+                    icon={<StudioVaultIcon className="w-3.5 h-3.5" />}
                   />
 
                   <HardwareButton
@@ -2380,7 +2557,153 @@ export default function App() {
           </div>
         </div>
       )}
+      {/* In-App Karaoke Theater Fullscreen Overlay */}
+      {karaokeTheaterOpen && resolvedYtId && (
+        <div className="fixed inset-0 z-50 bg-[#04060B]/95 flex flex-col p-3 sm:p-5 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 hardware-chassis rounded-lg px-3 py-2">
+            <div className="flex items-center gap-2">
+              <VocalCoreLogoIcon className="w-6 h-6" />
+              <span className="text-xs sm:text-sm font-extrabold font-mono text-slate-100">
+                KARAOKE YOUTUBE · MODE TEATER
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+              <a
+                href={`https://www.youtube.com/watch?v=${resolvedYtId}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded bg-gradient-to-r from-violet-500 to-cyan-500 text-slate-950 font-extrabold flex items-center gap-1.5 hover:brightness-110"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>BUKA DI YOUTUBE</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setKaraokeTheaterOpen(false)}
+                className="px-3 py-1.5 rounded bg-[#18202F] border border-[#2F3E58] text-slate-100 hover:border-rose-400/70 flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                <span>TUTUP</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 bg-black border border-[#223047] rounded-xl overflow-hidden">
+            <iframe
+              title="Pemutar Karaoke YouTube Mode Teater"
+              src={`https://www.youtube.com/embed/${resolvedYtId}?autoplay=1&rel=0&modestbranding=1`}
+              allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+              allowFullScreen
+              className="w-full h-full border-0"
+            />
+          </div>
+
+          <div className="hardware-chassis rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+            <div className="flex items-center gap-2">
+              <span className="text-slate-400">KEY NADA:</span>
+              <button
+                type="button"
+                onClick={() => setKaraokeKeySemitones((k) => Math.max(-6, k - 1))}
+                className="w-7 h-7 rounded bg-[#182234] border border-[#31415A] text-white font-black cursor-pointer"
+              >
+                -
+              </button>
+              <span className="min-w-[32px] text-center text-cyan-300 font-bold">
+                {karaokeKeySemitones > 0 ? `+${karaokeKeySemitones}` : karaokeKeySemitones} st
+              </span>
+              <button
+                type="button"
+                onClick={() => setKaraokeKeySemitones((k) => Math.min(6, k + 1))}
+                className="w-7 h-7 rounded bg-[#182234] border border-[#31415A] text-white font-black cursor-pointer"
+              >
+                +
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setKaraokeVocalCut((v) => !v)}
+              className={`px-3 py-1.5 rounded border font-bold cursor-pointer ${
+                karaokeVocalCut
+                  ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                  : 'bg-[#121925] border-[#2B394F] text-slate-200'
+              }`}
+            >
+              KARAOKE / VOCAL CUT: {karaokeVocalCut ? 'ON' : 'OFF'}
+            </button>
+
+            <div className="flex items-center gap-2">
+              <span className="text-amber-300 font-bold">BGM {effectiveBgmVolumePct}%</span>
+              <button
+                type="button"
+                onClick={() => setSbMasterGain((g) => Math.max(0, g - 0.0625))}
+                className="w-7 h-7 rounded bg-[#182234] border border-amber-400/50 text-white font-black cursor-pointer"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                onClick={() => setSbMasterGain((g) => Math.min(1.25, g + 0.0625))}
+                className="w-7 h-7 rounded bg-[#182234] border border-amber-400/50 text-white font-black cursor-pointer"
+              >
+                +
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+function VocalCoreLogoIcon({ className = 'w-7 h-7' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 48 48" fill="none" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="vcLogoGrad" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#22D3EE" />
+          <stop offset="55%" stopColor="#6366F1" />
+          <stop offset="100%" stopColor="#A855F7" />
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="44" height="44" rx="11" fill="#0B101B" stroke="url(#vcLogoGrad)" strokeWidth="2.4" />
+      <path d="M9 36 H39" stroke="#1E293B" strokeWidth="1.5" strokeLinecap="round" />
+      <rect x="10" y="20" width="4" height="13" rx="2" fill="#22D3EE" />
+      <rect x="16.5" y="13" width="4" height="20" rx="2" fill="url(#vcLogoGrad)" />
+      <rect x="23" y="9" width="4" height="26" rx="2" fill="#22D3EE" />
+      <rect x="29.5" y="14" width="4" height="19" rx="2" fill="url(#vcLogoGrad)" />
+      <rect x="36" y="21" width="3.5" height="12" rx="1.75" fill="#A855F7" />
+      <circle cx="25" cy="39.5" r="1.7" fill="#22D3EE" />
+    </svg>
+  );
+}
+
+function StudioVaultIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="vcVaultGrad" x1="2" y1="3" x2="22" y2="21" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#22D3EE" />
+          <stop offset="100%" stopColor="#A855F7" />
+        </linearGradient>
+      </defs>
+      <rect x="2.5" y="4" width="19" height="16" rx="3.5" fill="#0D1524" stroke="url(#vcVaultGrad)" strokeWidth="1.8" />
+      <path d="M2.5 9.2 H21.5" stroke="url(#vcVaultGrad)" strokeWidth="1.3" />
+      <rect x="6" y="12" width="2" height="5" rx="1" fill="#22D3EE" />
+      <rect x="10" y="11" width="2" height="6.5" rx="1" fill="#6366F1" />
+      <rect x="14" y="12.5" width="2" height="4.5" rx="1" fill="#A855F7" />
+      <circle cx="18" cy="6.6" r="1" fill="#22D3EE" />
+    </svg>
+  );
+}
+
+function PadTrackImportIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="3" fill="#0D1422" stroke="#22D3EE" strokeWidth="1.6" />
+      <path d="M7.5 14 V10 M11 16 V8 M14.5 14.5 V9.5 M17.5 13 V11" stroke="#A855F7" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
   );
 }
 
@@ -2609,10 +2932,11 @@ function HardwareFader({
         disabled={disabled}
         onClick={() => onStep(1)}
         aria-label={`Naikkan volume ${label}`}
-        title={`Naikkan ${label}`}
-        className="w-8 h-7 rounded bg-gradient-to-b from-[#293244] to-[#171D28] border border-[#3B4861] hover:border-cyan-400/70 text-slate-100 flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer"
+        title={`Naikkan ${label} (+)`}
+        style={{ borderColor: `${color}80` }}
+        className="w-full max-w-[44px] h-8 rounded bg-gradient-to-b from-[#2E384D] to-[#171E2B] border hover:brightness-125 text-white text-sm font-mono font-black flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer shadow"
       >
-        <Plus className="w-3.5 h-3.5" />
+        +
       </button>
 
       <div
@@ -2645,10 +2969,11 @@ function HardwareFader({
         disabled={disabled}
         onClick={() => onStep(-1)}
         aria-label={`Turunkan volume ${label}`}
-        title={`Turunkan ${label}`}
-        className="w-8 h-7 rounded bg-gradient-to-b from-[#293244] to-[#171D28] border border-[#3B4861] hover:border-cyan-400/70 text-slate-100 flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer"
+        title={`Turunkan ${label} (-)`}
+        style={{ borderColor: `${color}80` }}
+        className="w-full max-w-[44px] h-8 rounded bg-gradient-to-b from-[#2E384D] to-[#171E2B] border hover:brightness-125 text-white text-sm font-mono font-black flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer shadow"
       >
-        <Minus className="w-3.5 h-3.5" />
+        -
       </button>
 
       <div className="flex flex-col items-center leading-tight">
