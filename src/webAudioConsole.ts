@@ -64,6 +64,9 @@ export class WebConsoleAudioEngine {
   private micMonitorLevel = 0.85;
   private micMonitorConnected = false;
   private currentMasterGainVal = 0.9;
+  private currentMicTrimDb = 0;
+  private currentHpfHz = 92;
+  private currentVocalCut = false;
   private currentFxMixVal = 0.26;
   private currentFxEnabled = true;
   private currentVocalMuted = false;
@@ -81,19 +84,19 @@ export class WebConsoleAudioEngine {
       this.procAnalyser.fftSize = 1024;
 
       this.micTrimGain = this.ctx.createGain();
-      this.micTrimGain.gain.value = 1.0;
+      this.micTrimGain.gain.value = Math.pow(10, Math.max(-24, Math.min(12, this.currentMicTrimDb)) / 20);
       this.micTrimGain.connect(this.rawAnalyser);
 
       // Processed Microphone Monitor DSP Chain (HPF -> Presence EQ -> Compressor -> Monitor Gain)
       this.micHpfFilter = this.ctx.createBiquadFilter();
       this.micHpfFilter.type = 'highpass';
-      this.micHpfFilter.frequency.value = 92;
+      this.micHpfFilter.frequency.value = Math.max(40, Math.min(200, this.currentHpfHz));
 
       this.micPresenceFilter = this.ctx.createBiquadFilter();
       this.micPresenceFilter.type = 'peaking';
       this.micPresenceFilter.frequency.value = 3200;
       this.micPresenceFilter.Q.value = 1.0;
-      this.micPresenceFilter.gain.value = 2.4;
+      this.micPresenceFilter.gain.value = this.currentFxEnabled ? 2.4 : 0;
 
       this.micCompressor = this.ctx.createDynamicsCompressor();
       this.micCompressor.threshold.value = -22;
@@ -122,7 +125,7 @@ export class WebConsoleAudioEngine {
       this.vocalCutFilter.type = 'peaking';
       this.vocalCutFilter.frequency.value = 1150;
       this.vocalCutFilter.Q.value = 0.95;
-      this.vocalCutFilter.gain.value = 0;
+      this.vocalCutFilter.gain.value = this.currentVocalCut ? -13.5 : 0;
 
       this.soundboardGain = this.ctx.createGain();
       this.soundboardGain.gain.value = this.currentBgmGain;
@@ -131,7 +134,7 @@ export class WebConsoleAudioEngine {
       this.reverbConvolver.buffer = this.createImpulseResponse(1.65, 2.8);
 
       this.fxWetGain = this.ctx.createGain();
-      this.fxWetGain.gain.value = 0.26;
+      this.fxWetGain.gain.value = this.currentFxMixVal;
 
       this.soundboardGain.connect(this.vocalCutFilter);
       this.vocalCutFilter.connect(this.masterGain);
@@ -174,6 +177,8 @@ export class WebConsoleAudioEngine {
       this.micSource = null;
       this.micStream = null;
       this.isLiveMic = false;
+      this.micMonitorEnabled = false;
+      this.syncMicMonitorRouting();
       return false;
     }
 
@@ -193,6 +198,7 @@ export class WebConsoleAudioEngine {
       this.micSource.connect(this.rawAnalyser);
     }
     this.isLiveMic = true;
+    this.syncMicMonitorRouting();
     return true;
   }
 
@@ -272,8 +278,11 @@ export class WebConsoleAudioEngine {
   }
 
   setMicProcessingState(opts: { hpfHz?: number; fxEnabled?: boolean; vocalMuted?: boolean; powerOn?: boolean }) {
-    if (typeof opts.hpfHz === 'number' && this.micHpfFilter && this.ctx) {
-      this.micHpfFilter.frequency.setTargetAtTime(Math.max(40, Math.min(200, opts.hpfHz)), this.ctx.currentTime, 0.02);
+    if (typeof opts.hpfHz === 'number') {
+      this.currentHpfHz = Math.max(40, Math.min(200, opts.hpfHz));
+      if (this.micHpfFilter && this.ctx) {
+        this.micHpfFilter.frequency.setTargetAtTime(this.currentHpfHz, this.ctx.currentTime, 0.02);
+      }
     }
     if (typeof opts.fxEnabled === 'boolean') {
       this.currentFxEnabled = opts.fxEnabled;
@@ -291,8 +300,9 @@ export class WebConsoleAudioEngine {
   }
 
   setMicTrimDb(db: number) {
+    this.currentMicTrimDb = Math.max(-24, Math.min(12, db));
     if (this.micTrimGain && this.ctx) {
-      const linear = Math.pow(10, Math.max(-24, Math.min(12, db)) / 20);
+      const linear = Math.pow(10, this.currentMicTrimDb / 20);
       this.micTrimGain.gain.setTargetAtTime(linear, this.ctx.currentTime, 0.02);
     }
   }
@@ -323,6 +333,7 @@ export class WebConsoleAudioEngine {
   }
 
   setKaraokeVocalCut(enabled: boolean) {
+    this.currentVocalCut = enabled;
     if (this.vocalCutFilter && this.ctx) {
       this.vocalCutFilter.gain.setTargetAtTime(enabled ? -13.5 : 0, this.ctx.currentTime, 0.03);
     }

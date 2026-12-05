@@ -357,6 +357,7 @@ export default function App() {
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
 
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
+  const ytTheaterIframeRef = useRef<HTMLIFrameElement | null>(null);
   const ytPlayerRef = useRef<YouTubePlayerLike | null>(null);
   const ytVolumeRef = useRef<number>(62);
 
@@ -475,18 +476,20 @@ export default function App() {
         // ignore if player not yet ready
       }
     }
-    const iframe = ytContainerRef.current?.querySelector('iframe');
-    if (iframe?.contentWindow) {
+    const syncIframeVolume = (iframeEl: HTMLIFrameElement | null | undefined) => {
+      if (!iframeEl?.contentWindow) return;
       try {
-        iframe.contentWindow.postMessage(
+        iframeEl.contentWindow.postMessage(
           JSON.stringify({ event: 'command', func: 'setVolume', args: [effectiveBgmVolumePct] }),
           '*'
         );
       } catch {
         // ignore cross-origin postMessage hiccups
       }
-    }
-  }, [effectiveBgmVolumePct]);
+    };
+    syncIframeVolume(ytContainerRef.current?.querySelector('iframe'));
+    syncIframeVolume(ytTheaterIframeRef.current);
+  }, [effectiveBgmVolumePct, karaokeTheaterOpen]);
 
   // Load & mount YouTube IFrame API when a valid video ID is set
   useEffect(() => {
@@ -2694,8 +2697,9 @@ export default function App() {
 
           <div className="flex-1 bg-black border border-[#223047] rounded-xl overflow-hidden">
             <iframe
+              ref={ytTheaterIframeRef}
               title="Pemutar Karaoke YouTube Mode Teater"
-              src={`https://www.youtube.com/embed/${resolvedYtId}?autoplay=1&rel=0&modestbranding=1`}
+              src={`https://www.youtube.com/embed/${resolvedYtId}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`}
               allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
               allowFullScreen
               className="w-full h-full border-0"
